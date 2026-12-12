@@ -308,5 +308,47 @@ contract_quadlet_values "$instance" Container InstanceTrace values
 [[ "${values[*]}" == 'definition template template-prefix instance' ]] ||
     die "Wrong instance drop-in precedence: ${values[*]}"
 
+expect_unresolvable_root() {
+    local root=$1
+    mv -- "$root" "$root.saved"
+    ln -s "$fixture/missing" "$root"
+    if LC_ALL=C contract_quadlet_resolve "$definition" 2> "$fixture/error"; then
+        die "Accepted a dangling Quadlet search root at $root."
+    fi
+    # Compare against the tool's own diagnostic, including the path and no wrapper.
+    if LC_ALL=C realpath -e -- "$root" 2> "$fixture/expected"; then
+        die "Expected realpath to fail for $root."
+    fi
+    diff -u "$fixture/expected" "$fixture/error"
+    rm -- "$root"
+    mv -- "$root.saved" "$root"
+}
+
+expect_unresolvable_root "$runtime"
+expect_unresolvable_root "$administrator"
+
+# A regular file resolves successfully but fails the directory check.
+mkdir -p "$fixture/invalid/containers"
+invalid=$fixture/invalid/containers/systemd
+touch "$invalid"
+if XDG_RUNTIME_DIR=$fixture/invalid contract_quadlet_resolve "$definition" 2> "$fixture/error"; then
+    die 'Accepted a regular file as a Quadlet search directory.'
+fi
+grep -Fxq "Could not search Quadlet drop-ins at $invalid." "$fixture/error"
+
+# Podman 6.2 can still read the definition when resolving its path fails.
+(
+    podman_version=6.2.0
+    realpath() {
+        if [[ ${!#} == "$definition" ]]; then
+            command realpath -e -- "$fixture/missing"
+        else
+            command realpath "$@"
+        fi
+    }
+    contract_quadlet_resolve "$definition" 2> "$fixture/error"
+    [[ ! -s $fixture/error ]] || die 'Definition path fallback emitted diagnostics.'
+)
+
 grep -Fxq quadlet-settings.sh "$contract/files"
 printf 'Effective Quadlet settings tests passed.\n'

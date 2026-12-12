@@ -142,6 +142,15 @@ case $action in
             if [[ $fixture_fault == rebuild-branch-tip ]]; then
                 sha=$(git --git-dir="$fixture_remote" rev-parse release)
             fi
+            if [[ $fixture_fault == rebuild-hidden-git-error ]]; then
+                printf 'Using remote %s\n' "$fixture_remote"
+                git() {
+                    command git "$@" 2>/dev/null || {
+                        printf 'Check GitHub SSH access and retry.\n' >&2
+                        return 1
+                    }
+                }
+            fi
             force=1
         fi
         if [[ -n $generation ]]; then
@@ -341,6 +350,7 @@ expect_rejected() {
 
 expect_rejected dry-run 'Dry-run install changed deployment fixture state.'
 expect_rejected rejected-option-mutates '(rejected) changed deployment fixture state.'
+expect_rejected rebuild-hidden-git-error 'Rebuild did not surface the Git error for'
 expect_rejected rebuild-branch-tip 'Rebuild did not recreate the application checkout at the installed source revision.'
 expect_rejected rebuild-wrong-pin 'Pinned image ID did not match the stored image for'
 expect_rejected boot-runtime 'enable on attempt 1 changed runtime state'

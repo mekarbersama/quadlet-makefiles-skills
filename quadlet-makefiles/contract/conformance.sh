@@ -123,7 +123,7 @@ _contract_expect_rejected() {
     local before output=$contract_fixture/contract-output runtime
     before=$(wc -l < "$contract_host_log") || exit
     runtime=$(contract_runtime_state) || exit
-    if contract_make "$@" > "$output" 2>&1; then
+    if contract_make "$@" > "$output" 2> "$contract_fixture/contract-error"; then
         _contract_case_failure "Make accepted a request that should fail: $*."
     fi
     _contract_expect_unchanged_runtime "$before" "$runtime" "$* (rejected)"
@@ -141,6 +141,9 @@ _contract_check_rebuild() {
         _contract_expect_rejected_option rebuild "$option"
     done
     _contract_with_offline_remote _contract_expect_rejected rebuild RESTART=1 || exit
+    # Make can echo the remote in a recipe even when the helper hides Git's error.
+    grep -Fq -- "$contract_remote" "$contract_fixture/contract-error" ||
+        _contract_case_failure "Rebuild did not surface the Git error for $contract_remote."
     _contract_expect_original_registration 'Rejected rebuild'
     old_ids=$(_contract_registered_ids 0) || exit
 

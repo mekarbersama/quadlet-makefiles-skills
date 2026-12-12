@@ -6,10 +6,7 @@ declare -gA _contract_quadlet_settings=()
 # The result and visited set are local to the drop-in search.
 _contract_quadlet_search_dirs() {
     local path=$1 shared=$2 resolved child first_component
-    if ! IFS= read -r -d '' resolved < <(realpath -ez -- "$path" 2>/dev/null); then
-        printf 'Could not search Quadlet drop-ins at %s.\n' "$path" >&2
-        return 1
-    fi
+    IFS= read -r -d '' resolved < <(realpath -ez -- "$path") || return
     if [[ $resolved == *.d || ${_cq_seen_dirs[$resolved]+seen} ]]; then return 0; fi
     if [[ -n $shared && $resolved == "$shared/"* ]]; then
         first_component=${resolved#"$shared/"}
@@ -81,10 +78,7 @@ _contract_quadlet_dropins() {
         shared=
         if [[ $root == "$administrator" || $root == "$distribution" ]]; then
             # Numeric subdirectories under a shared root are searched separately.
-            if ! IFS= read -r -d '' shared < <(realpath -ez -- "$root" 2>/dev/null); then
-                printf 'Could not search Quadlet drop-ins at %s.\n' "$root" >&2
-                return 1
-            fi
+            IFS= read -r -d '' shared < <(realpath -ez -- "$root") || return
         fi
         _contract_quadlet_search_dirs "$root" "$shared" || return
     done

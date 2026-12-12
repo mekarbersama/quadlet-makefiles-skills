@@ -28,6 +28,23 @@ compatibility aliases, including `clone`, `clean`, `check-contract` and per-comm
 application wrappers. Declare action targets phony and keep Make expansion free of
 mutations so `make -n install` is side-effect-free.
 
+## Report command failures
+
+Preserve raw stderr from every external command the Makefile or its helpers run,
+including Git, Podman, `systemctl`, `journalctl`, readiness probes, application
+commands, database and storage tools, and coreutils. Skip redundant failure messages
+and never guess the cause or suggest speculative fixes such as checking SSH access
+after a failed clone.
+
+Add only observed facts, recovery outcomes and verified next steps for deterministic
+checks. Report an unexpected readiness response, the result of a rollback or paths
+preserved for recovery. If the application checkout is absent during a build, direct
+the operator to `make repo-clone`.
+
+Suppress stderr only for intentional capability or existence probes with a handled
+fallback, such as terminal width detection or using the original Quadlet definition
+path when resolution fails. Never suppress stderr if the failure aborts the operation.
+
 ## Select a source revision and prepare a release
 
 | Command | Behavior |
@@ -53,8 +70,10 @@ symlinks. Protect local changes, in-progress Git operations, unpublished detache
 and diverged branches when switching. Before deleting, also check ignored and untracked
 files, stashes, linked worktrees, local tags, and commits reachable only from local refs
 or reflogs. Refresh and prune remote branch refs and verify local tags against the
-remote before judging publication. If the remote is offline or any work would be lost,
-keep the application checkout and identify the blocker.
+remote before judging publication. If remote verification fails, `repo-clean` must keep
+the application checkout and surface Git's error without assuming the remote is
+offline. If any work would be lost, keep the application checkout and identify the
+blocker.
 
 Use `localhost/<app>:<tag>` for the main image and `localhost/<app>-<subsystem>:<tag>`
 for additional images. A release can supply one image to several deployment members.
