@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=contract-path.bash
+source "$(dirname -- "${BASH_SOURCE[0]}")/contract-path.bash"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 die() { printf '%s\n' "$*" >&2; exit 1; }
-if [[ ! -f $root/quadlet-makefiles/contract/checkout.sh ]]; then
+if [[ ! -f $contract/checkout.sh ]]; then
     die 'Shared checkout primitives are missing'
 fi
-source "$root/quadlet-makefiles/contract/checkout.sh"
+source "$contract/checkout.sh"
 
 repo="$fixture/source"
 git init -q -b release "$repo"

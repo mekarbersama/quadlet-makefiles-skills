@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-contract=$root/quadlet-makefiles/contract
+# shellcheck source=contract-path.bash
+source "$(dirname -- "${BASH_SOURCE[0]}")/contract-path.bash"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 die() { printf '%s\n' "$*" >&2; exit 1; }

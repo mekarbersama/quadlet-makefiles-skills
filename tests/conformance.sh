@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-export fixture_contract=$root/quadlet-makefiles/contract
+# shellcheck source=contract-path.bash
+source "$(dirname -- "${BASH_SOURCE[0]}")/contract-path.bash"
+export fixture_contract=$contract
 sandbox=$(mktemp -d)
 trap 'rm -rf -- "$sandbox"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1

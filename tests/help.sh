@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-contract=$root/quadlet-makefiles/contract
+# shellcheck source=contract-path.bash
+source "$(dirname -- "${BASH_SOURCE[0]}")/contract-path.bash"
 grep -Fxq 'help.sh' "$contract/files" || {
     printf '%s\n' 'help.sh is missing from the contract manifest' >&2
     exit 1

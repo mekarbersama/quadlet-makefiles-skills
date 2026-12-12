@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-contract=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../quadlet-makefiles/contract" && pwd)
+# shellcheck source=contract-path.bash
+source "$(dirname -- "${BASH_SOURCE[0]}")/contract-path.bash"
 # shellcheck source=../quadlet-makefiles/contract/quadlet-settings.sh
 source "$contract/quadlet-settings.sh"
 fixture=$(mktemp -d)

@@ -28,11 +28,13 @@ printf 'local contract adapter\n' > "$vendor/app-adapter.sh"
 sync_contract=$canonical/scripts/sync-contract.sh
 cp -- "$root/scripts/sync-contract.sh" "$sync_contract"
 git -C "$canonical" init -q
+git -C "$canonical" config --local user.name Fixture
+git -C "$canonical" config --local user.email fixture@example.test
 git -C "$canonical" add scripts
-git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qm 'No contract yet'
+git -C "$canonical" commit -qm 'No contract yet'
 missing_revision=$(git -C "$canonical" rev-parse HEAD)
 git -C "$canonical" add .
-git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qm 'Pre-rename revision'
+git -C "$canonical" commit -qm 'Pre-rename revision'
 revision=$(git -C "$canonical" rev-parse HEAD)
 
 git -C "$canonical" rm -q -- "$legacy_prefix/$retired"
@@ -40,7 +42,7 @@ git -C "$canonical" mv -- "${legacy_prefix%/contract}" "${prefix%/contract}"
 changed=${files[0]}
 printf '\n# Newer commit\n' >> "$canonical/$prefix/$changed"
 sed -i '$d' "$canonical/$prefix/files"
-git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qam 'Post-rename revision'
+git -C "$canonical" commit -qam 'Post-rename revision'
 new_revision=$(git -C "$canonical" rev-parse HEAD)
 printf '\n# Working tree changes\n' >> "$canonical/$prefix/$changed"
 
@@ -161,10 +163,11 @@ expect_failure "Contract drift at $vendor/SHA256SUMS" --check "$new_revision" "$
 
 # A revision with both manifests must use the new contract.
 git -C "$canonical" checkout "$revision" -- "$legacy_prefix"
-git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qm 'Both contract paths'
-bash "$sync_contract" HEAD "$consumer"
-git -C "$canonical" show "HEAD:$prefix/$changed" | cmp -- - "$vendor/$changed"
+git -C "$canonical" commit -qm 'Both contract paths'
+both_revision=$(git -C "$canonical" rev-parse HEAD)
+bash "$sync_contract" "$both_revision" "$consumer"
+git -C "$canonical" show "$both_revision:$prefix/$changed" | cmp -- - "$vendor/$changed"
 [[ ! -e "$vendor/$retired" ]]
-bash "$sync_contract" --check HEAD "$consumer"
+bash "$sync_contract" --check "$both_revision" "$consumer"
 
 echo 'Vendoring tests passed.'
