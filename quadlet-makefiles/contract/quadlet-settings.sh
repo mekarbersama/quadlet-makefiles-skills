@@ -5,10 +5,13 @@ declare -gA _contract_quadlet_settings=()
 # Visit each directory before its children, in sorted sibling order.
 # The result and visited set are local to the drop-in search.
 _contract_quadlet_search_dirs() {
-    local path=$1 shared=$2 resolved child first_component
+    local path=$1 shared=${2-} resolved child first_component
     IFS= read -r -d '' resolved < <(realpath -ez -- "$path") || return
     if [[ $resolved == *.d || ${_cq_seen_dirs[$resolved]+seen} ]]; then return 0; fi
-    if [[ -n $shared && $resolved == "$shared/"* ]]; then
+    # Numeric subdirectories under a shared root are searched separately.
+    if [[ $path == "$administrator" || $path == "$distribution" ]]; then
+        shared=$resolved
+    elif [[ -n $shared && $resolved == "$shared/"* ]]; then
         first_component=${resolved#"$shared/"}
         if [[ ${first_component%%/*} =~ ^[0-9]+$ ]]; then return 0; fi
     fi
@@ -19,7 +22,7 @@ _contract_quadlet_search_dirs() {
     _cq_seen_dirs[$resolved]=1
     _cq_search_dirs+=("$resolved")
     for child in "$resolved/"*; do
-        [[ -d $child ]] || continue
+        [[ -d $child || ( -L $child && ! -e $child ) ]] || continue
         _contract_quadlet_search_dirs "$child" "$shared" || return
     done
 }
@@ -35,7 +38,7 @@ _contract_quadlet_dropins() {
     local system_root=${CONTRACT_QUADLET_SYSTEM_ROOT:-}
     local administrator=$system_root/etc/containers/systemd/users
     local distribution=$system_root/usr/share/containers/systemd/users
-    local root directory scope file name shared template=
+    local root directory scope file name template=
     local -a roots=(
         "${XDG_RUNTIME_DIR:-/run/user/$EUID}/containers/systemd"
         "${CONTRACT_QUADLET_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd}"
@@ -75,12 +78,7 @@ _contract_quadlet_dropins() {
     shopt -s nullglob dotglob
     for root in "${roots[@]}"; do
         [[ -e $root || -L $root ]] || continue
-        shared=
-        if [[ $root == "$administrator" || $root == "$distribution" ]]; then
-            # Numeric subdirectories under a shared root are searched separately.
-            IFS= read -r -d '' shared < <(realpath -ez -- "$root") || return
-        fi
-        _contract_quadlet_search_dirs "$root" "$shared" || return
+        _contract_quadlet_search_dirs "$root" || return
     done
 
     if [[ $prefix == *@* ]]; then

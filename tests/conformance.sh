@@ -143,10 +143,10 @@ case $action in
                 sha=$(git --git-dir="$fixture_remote" rev-parse release)
             fi
             if [[ $fixture_fault == rebuild-hidden-git-error ]]; then
-                printf 'Using remote %s\n' "$fixture_remote"
+                printf 'Using remote %s\n' "$fixture_remote" >&2
                 git() {
                     command git "$@" 2>/dev/null || {
-                        printf 'Check GitHub SSH access and retry.\n' >&2
+                        printf 'fatal: Check GitHub SSH access and retry.\n' >&2
                         return 1
                     }
                 }

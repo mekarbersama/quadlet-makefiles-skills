@@ -308,24 +308,25 @@ contract_quadlet_values "$instance" Container InstanceTrace values
 [[ "${values[*]}" == 'definition template template-prefix instance' ]] ||
     die "Wrong instance drop-in precedence: ${values[*]}"
 
-expect_unresolvable_root() {
-    local root=$1
-    mv -- "$root" "$root.saved"
-    ln -s "$fixture/missing" "$root"
+expect_unresolvable_path() {
+    local path=$1
+    mv -- "$path" "$path.saved"
+    ln -s "$fixture/missing" "$path"
     if LC_ALL=C contract_quadlet_resolve "$definition" 2> "$fixture/error"; then
-        die "Accepted a dangling Quadlet search root at $root."
+        die "Accepted a dangling Quadlet search path at $path."
     fi
     # Compare against the tool's own diagnostic, including the path and no wrapper.
-    if LC_ALL=C realpath -e -- "$root" 2> "$fixture/expected"; then
-        die "Expected realpath to fail for $root."
+    if LC_ALL=C realpath -e -- "$path" 2> "$fixture/expected"; then
+        die "Expected realpath to fail for $path."
     fi
     diff -u "$fixture/expected" "$fixture/error"
-    rm -- "$root"
-    mv -- "$root.saved" "$root"
+    rm -- "$path"
+    mv -- "$path.saved" "$path"
 }
 
-expect_unresolvable_root "$runtime"
-expect_unresolvable_root "$administrator"
+expect_unresolvable_path "$config/a/nested"
+expect_unresolvable_path "$runtime"
+expect_unresolvable_path "$administrator"
 
 # A regular file resolves successfully but fails the directory check.
 mkdir -p "$fixture/invalid/containers"

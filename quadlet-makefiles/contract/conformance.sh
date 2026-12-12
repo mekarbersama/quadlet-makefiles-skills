@@ -140,9 +140,9 @@ _contract_check_rebuild() {
     for option in "COMMIT=$contract_sha" GENERATION=0 REBUILD=0 COMMIT= GENERATION= REBUILD=; do
         _contract_expect_rejected_option rebuild "$option"
     done
-    _contract_with_offline_remote _contract_expect_rejected rebuild RESTART=1 || exit
-    # Make can echo the remote in a recipe even when the helper hides Git's error.
-    grep -Fq -- "$contract_remote" "$contract_fixture/contract-error" ||
+    LC_ALL=C _contract_with_offline_remote _contract_expect_rejected rebuild RESTART=1 || exit
+    # A progress message may name the remote even when the helper hides Git's error.
+    grep '^fatal: ' "$contract_fixture/contract-error" | grep -F -- "$contract_remote" > /dev/null ||
         _contract_case_failure "Rebuild did not surface the Git error for $contract_remote."
     _contract_expect_original_registration 'Rejected rebuild'
     old_ids=$(_contract_registered_ids 0) || exit
