@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-contract=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../authoring-production-makefiles/contract" && pwd)
-# shellcheck source=../authoring-production-makefiles/contract/quadlet-settings.sh
+contract=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../quadlet-makefiles/contract" && pwd)
+# shellcheck source=../quadlet-makefiles/contract/quadlet-settings.sh
 source "$contract/quadlet-settings.sh"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
@@ -63,7 +63,7 @@ esac
 SYSTEMCTL
 chmod +x -- "$fixture/podman" "$fixture/systemctl"
 
-# shellcheck source=../authoring-production-makefiles/contract/members.sh
+# shellcheck source=../quadlet-makefiles/contract/members.sh
 source "$contract/members.sh"
 contract_members podman "$units/parcel.target" "$units/parcel-release-check.service" "$units/parcel-job.timer" \
     "$quadlet/parcel.pod" "$quadlet/parcel.network" "$quadlet/parcel.volume" \

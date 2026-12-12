@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-contract=$root/authoring-production-makefiles/contract
+contract=$root/quadlet-makefiles/contract
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 die() { printf '%s\n' "$*" >&2; exit 1; }

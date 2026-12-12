@@ -9,4 +9,4 @@ Pruning preserves immutable generation records and marks pruned generations (via
 ## Considered Options
 
 - **Delete pruned generation records and reuse their numbers.** Simplifies state directory cleanup at the cost of making `COMMIT=<sha> GENERATION=<n>` ambiguous over time and hiding the difference between a pruned build and unexpected image loss.
-- **Forbid pruning while keeping exact rollback.** Keeps every recorded generation available at the cost of unbounded local image storage growth on production hosts.
+- **Forbid pruning while keeping exact rollback.** Keeps every recorded generation available at the cost of unbounded local image storage growth on deployment hosts.

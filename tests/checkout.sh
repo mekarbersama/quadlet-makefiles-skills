@@ -5,10 +5,10 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 die() { printf '%s\n' "$*" >&2; exit 1; }
-if [[ ! -f $root/authoring-production-makefiles/contract/checkout.sh ]]; then
+if [[ ! -f $root/quadlet-makefiles/contract/checkout.sh ]]; then
     die 'Shared checkout primitives are missing'
 fi
-source "$root/authoring-production-makefiles/contract/checkout.sh"
+source "$root/quadlet-makefiles/contract/checkout.sh"
 
 repo="$fixture/source"
 git init -q -b release "$repo"

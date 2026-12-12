@@ -1,6 +1,6 @@
-# Authoring Production Makefiles
+# Quadlet Makefiles
 
-The deployment operator selects an application release and manages its registration and runtime on a production host.
+The deployment operator selects an application release and manages its registration and runtime on a deployment host.
 
 ## Language
 
@@ -34,3 +34,7 @@ The ability of the application's configured health or readiness endpoint to retu
 
 **Effective Quadlet settings**:
 The settings that apply to a deployment definition after combining it with its applicable operator and deployment drop-ins, including overrides and resets.
+
+**Runtime env file**:
+The host-local, restricted-access environment file outside both repositories that supplies runtime configuration and secrets to a **registration**.
+_Avoid_: `production.env`, private env file

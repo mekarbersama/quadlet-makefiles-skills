@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-export fixture_contract=$root/authoring-production-makefiles/contract
+export fixture_contract=$root/quadlet-makefiles/contract
 sandbox=$(mktemp -d)
 trap 'rm -rf -- "$sandbox"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -189,7 +189,7 @@ case $action in
                 Options)
                     contract_help_entry "$width" 'UNSAFE=0|1' 'Permit live changes (default 0)'
                     contract_help_entry "$width" 'RESTART=0|1' 'Restart after success (default 0)' ;;
-                Development) contract_help_entry "$width" test 'Check the production Makefile contract' ;;
+                Development) contract_help_entry "$width" test 'Check the Quadlet Makefile contract' ;;
             esac
         done ;;
     enable|disable)
@@ -205,7 +205,7 @@ case $action in
 esac
 OPERATE
 
-# shellcheck source=../authoring-production-makefiles/contract/conformance.sh
+# shellcheck source=../quadlet-makefiles/contract/conformance.sh
 source "$fixture_contract/conformance.sh"
 contract_make() {
     printf '%s\n' "$*" >> "$contract_fixture/make.calls"

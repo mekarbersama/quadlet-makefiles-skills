@@ -12,10 +12,10 @@ legacy_prefix=authoring-production-makefiles/contract
 prefix=quadlet-makefiles/contract
 mkdir -p -- "$canonical/scripts" "$canonical/$legacy_prefix" "$vendor"
 
-cp -- "$root/$legacy_prefix/files" "$canonical/$legacy_prefix/files"
+cp -- "$root/$prefix/files" "$canonical/$legacy_prefix/files"
 mapfile -t files < "$canonical/$legacy_prefix/files"
 for file in "${files[@]}"; do
-    cp -- "$root/$legacy_prefix/$file" "$canonical/$legacy_prefix/$file"
+    cp -- "$root/$prefix/$file" "$canonical/$legacy_prefix/$file"
 done
 retired=fixture-retired.sh
 printf '%s\n' "$retired" >> "$canonical/$legacy_prefix/files"

@@ -1,18 +1,24 @@
-# Authoring Production Makefiles
+# Quadlet Makefiles
 
-Use this skill to author, review or operate a dedicated `<app>-make` deployment
-repository. Its root Makefile builds commit-tagged releases from a managed application
-checkout and registers them with rootless Podman and user systemd Quadlet. The [skill
-instructions](authoring-production-makefiles/SKILL.md) describe the full Make interface
-and the [glossary](GLOSSARY.md) defines the deployment vocabulary.
+Use the [`quadlet-makefiles` skill](quadlet-makefiles/SKILL.md) to author, review or
+operate a standalone Makefile in a dedicated `<app>-make` deployment repository.
+It builds commit-tagged releases from a managed application checkout and registers
+them on a deployment host with rootless Podman and user systemd Quadlet. The
+[glossary](GLOSSARY.md) defines the deployment vocabulary.
 
 ## Install and operate
 
 Give your agent the application repository, any existing deployment repository and the
-release branch. Use the deployment README to prepare the host and private runtime env
-file. For a Laravel deployment with a database migration, run the following as the
-deployment user after backing up the database. Use `vapor` or `app` for stacks that
-expose those dispatchers.
+release branch. Follow the deployment README to prepare the deployment host. For a
+new deployment, provision the runtime env file outside both repositories at
+`${XDG_CONFIG_HOME:-$HOME/.config}/<app>/.env` with mode `0600`. On an existing host,
+keep the active `EnvironmentFile=` path. Both `make install` and `make rebuild` require
+the deployment user to own and be able to read the file, with no group or other
+permissions. Mode `0400` also works.
+
+For a Laravel deployment with a database migration, run the following as the deployment
+user after backing up the database. Use `vapor` or `app` for stacks that expose those
+dispatchers.
 
 ```sh
 cd parcel-make
@@ -35,7 +41,7 @@ including stopped units, and displays the registered image and observed image ID
 side. `make logs` and `make reset-failed` scope their work to all deployment members.
 `make enable` and `make disable` change startup policy and preserve runtime state. `make
 config` displays the installed definitions and drop-ins with inline credentials redacted
-and leaves private env files unopened. Run `make help` to see the available targets and
+and leaves runtime env files unopened. Run `make help` to see the available targets and
 options.
 
 ## Prepare or roll back a release
@@ -100,8 +106,9 @@ required for active containers to use the newly restored uploads.
 
 ## Vendor the contract
 
-Set `revision` to an explicit full canonical Git commit SHA. From the canonical
-repository, sync and check the consumer deployment checkout.
+Set `revision` to a full Git commit SHA from
+[`mekarbersama/quadlet-makefiles-skills`](https://github.com/mekarbersama/quadlet-makefiles-skills).
+From that repository, sync and check the consumer deployment checkout.
 
 ```sh
 bash scripts/sync-contract.sh "$revision" "$consumer_checkout"

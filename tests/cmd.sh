@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-contract=$root/authoring-production-makefiles/contract
+contract=$root/quadlet-makefiles/contract
 grep -Fxq 'cmd.sh' "$contract/files" || {
     printf '%s\n' 'cmd.sh is missing from the contract manifest' >&2
     exit 1

@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs are tracked in GitHub Issues for `mekarbersama/authoring-production-makefiles-skills` using the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and specs are tracked in GitHub Issues for `mekarbersama/quadlet-makefiles-skills` using the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
