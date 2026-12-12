@@ -19,7 +19,16 @@ consumer=$(cd -- "$2" && pwd -P)
 [[ "$consumer" != "$canonical" ]] || die "Specify a consumer checkout."
 vendor="$consumer/scripts/production-contract"
 [[ ! -L "$consumer/scripts" && ! -L "$vendor" ]] || die "Refusing a symlink in $vendor."
-prefix=authoring-production-makefiles/contract
+
+prefix=quadlet-makefiles/contract
+legacy_prefix=authoring-production-makefiles/contract
+manifest_entry=$(git -C "$canonical" ls-tree "$revision" -- "$prefix/files")
+if [[ -z $manifest_entry ]]; then
+    legacy_entry=$(git -C "$canonical" ls-tree "$revision" -- "$legacy_prefix/files")
+    [[ -n $legacy_entry ]] ||
+        die "No contract manifest in $revision. Expected $prefix/files or $legacy_prefix/files."
+    prefix=$legacy_prefix
+fi
 
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT

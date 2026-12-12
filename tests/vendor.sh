@@ -8,41 +8,46 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 canonical=$fixture/canonical
 consumer="$fixture/consumer checkout"
 vendor=$consumer/scripts/production-contract
-prefix=authoring-production-makefiles/contract
-mkdir -p -- "$canonical/scripts" "$canonical/$prefix" "$vendor"
+legacy_prefix=authoring-production-makefiles/contract
+prefix=quadlet-makefiles/contract
+mkdir -p -- "$canonical/scripts" "$canonical/$legacy_prefix" "$vendor"
 
-cp -- "$root/$prefix/files" "$canonical/$prefix/files"
-mapfile -t files < "$canonical/$prefix/files"
+cp -- "$root/$legacy_prefix/files" "$canonical/$legacy_prefix/files"
+mapfile -t files < "$canonical/$legacy_prefix/files"
 for file in "${files[@]}"; do
-    cp -- "$root/$prefix/$file" "$canonical/$prefix/$file"
+    cp -- "$root/$legacy_prefix/$file" "$canonical/$legacy_prefix/$file"
 done
 retired=fixture-retired.sh
-printf '%s\n' "$retired" >> "$canonical/$prefix/files"
-printf '# Previously shared module\n' > "$canonical/$prefix/$retired"
+printf '%s\n' "$retired" >> "$canonical/$legacy_prefix/files"
+printf '# Previously shared module\n' > "$canonical/$legacy_prefix/$retired"
 files+=("$retired")
-printf 'not shared\n' > "$canonical/$prefix/fixture-unlisted.sh"
+printf 'not shared\n' > "$canonical/$legacy_prefix/fixture-unlisted.sh"
 printf 'local app helper\n' > "$consumer/scripts/app.sh"
 printf 'local contract adapter\n' > "$vendor/app-adapter.sh"
 
 sync_contract=$canonical/scripts/sync-contract.sh
 cp -- "$root/scripts/sync-contract.sh" "$sync_contract"
 git -C "$canonical" init -q
+git -C "$canonical" add scripts
+git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qm 'No contract yet'
+missing_revision=$(git -C "$canonical" rev-parse HEAD)
 git -C "$canonical" add .
-git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qm 'Requested revision'
+git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qm 'Pre-rename revision'
 revision=$(git -C "$canonical" rev-parse HEAD)
 
+git -C "$canonical" rm -q -- "$legacy_prefix/$retired"
+git -C "$canonical" mv -- "${legacy_prefix%/contract}" "${prefix%/contract}"
 changed=${files[0]}
 printf '\n# Newer commit\n' >> "$canonical/$prefix/$changed"
 sed -i '$d' "$canonical/$prefix/files"
-git -C "$canonical" rm -q -- "$prefix/$retired"
-git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qam 'Newer revision'
+git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qam 'Post-rename revision'
 new_revision=$(git -C "$canonical" rev-parse HEAD)
 printf '\n# Working tree changes\n' >> "$canonical/$prefix/$changed"
 
 bash "$sync_contract" "$revision" "$consumer"
 [[ $(< "$vendor/PIN") == "$revision" ]]
 for file in "${files[@]}"; do
-    git -C "$canonical" show "$revision:$prefix/$file" | cmp -- - "$vendor/$file"
+    git -C "$canonical" show "$revision:$legacy_prefix/$file" | cmp -- - "$vendor/$file"
 done
 [[ ! -e $vendor/fixture-unlisted.sh ]]
 [[ $(< "$consumer/scripts/app.sh") == 'local app helper' ]]
@@ -84,6 +89,10 @@ expect_failure() {
     fi
 }
 
+expect_failure "No contract manifest in $missing_revision" "$missing_revision" "$consumer"
+expect_failure "No contract manifest in $missing_revision" --check "$missing_revision" "$consumer"
+bash "$sync_contract" --check "$revision" "$consumer"
+
 expect_failure "Retired contract file at $vendor/$retired" --check "$new_revision" "$consumer"
 [[ -f "$vendor/$retired" ]]
 [[ $(< "$vendor/app-adapter.sh") == 'local contract adapter' ]]
@@ -105,6 +114,9 @@ git -C "$consumer" -c user.name=Fixture -c user.email=fixture@example.test commi
 cp -- "$vendor/$retired" "$fixture/leftover-module"
 
 bash "$sync_contract" "$new_revision" "$consumer"
+[[ $(< "$vendor/PIN") == "$new_revision" ]]
+git -C "$canonical" show "$new_revision:$prefix/$changed" | cmp -- - "$vendor/$changed"
+[[ $(< "$consumer/scripts/app.sh") == 'local app helper' ]]
 if [[ -e "$vendor/$retired" ]]; then
     echo 'Sync left a retired contract module in the consumer' >&2
     exit 1
@@ -146,5 +158,13 @@ expect_failure "Contract drift at $vendor/PIN" --check "$new_revision" "$consume
 printf '%s\n' "$new_revision" > "$vendor/PIN"
 printf '\n' >> "$vendor/SHA256SUMS"
 expect_failure "Contract drift at $vendor/SHA256SUMS" --check "$new_revision" "$consumer"
+
+# A revision with both manifests must use the new contract.
+git -C "$canonical" checkout "$revision" -- "$legacy_prefix"
+git -C "$canonical" -c user.name=Fixture -c user.email=fixture@example.test commit -qm 'Both contract paths'
+bash "$sync_contract" HEAD "$consumer"
+git -C "$canonical" show "HEAD:$prefix/$changed" | cmp -- - "$vendor/$changed"
+[[ ! -e "$vendor/$retired" ]]
+bash "$sync_contract" --check HEAD "$consumer"
 
 echo 'Vendoring tests passed.'
