@@ -300,11 +300,12 @@ that order. Put `rebuild` under **Release** and list exposed data targets (`db-e
 `db-restore`, `db-clean`, `storage-export`, `storage-restore`, `storage-clean`) under
 **Application & Data**. Under **Options**, document `UNSAFE=0|1` (including `db-export`
 and `storage-export`) separately from `RESTART=0|1` (mutating targets only) with their
-defaults and scopes, document `SQL`, `STORAGE_APP`, and `[DATABASE]` (for export and
-restore) where exposed, and include accepted values and defaults for `COMMIT`,
-`GENERATION`, `REBUILD`, and `CMD`. Remove the retired `image-prune` target and `DRY_RUN`
-option. Use the help module to align and wrap entries to stdout's terminal width even if
-stdin is redirected. Fall back to 80 columns and use a 60-column minimum.
+defaults and scopes, document `SQL` and `STORAGE_APP` (for export and restore) and
+`[DATABASE]` (for `db-export`, `db-restore`, and `db-clean`) where exposed, and include
+accepted values and defaults for `COMMIT`, `GENERATION`, `REBUILD`, and `CMD`. Remove
+the retired `image-prune` target and `DRY_RUN` option. Use the help module to align and
+wrap entries to stdout's terminal width even if stdin is redirected. Fall back to 80
+columns and use a 60-column minimum.
 
 ## Vendor and verify the contract
 
