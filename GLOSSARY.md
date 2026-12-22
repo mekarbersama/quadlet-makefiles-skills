@@ -38,3 +38,7 @@ The settings that apply to a deployment definition after combining it with its a
 **Runtime env file**:
 The host-local, restricted-access environment file outside both repositories that supplies runtime configuration and secrets to a **registration**.
 _Avoid_: `production.env`, private env file
+
+**External database**:
+A database server outside the deployment's container lifecycle that the application connects to through its **effective Quadlet settings** and **runtime env file**.
+_Avoid_: Remote database, hosted database, shared database

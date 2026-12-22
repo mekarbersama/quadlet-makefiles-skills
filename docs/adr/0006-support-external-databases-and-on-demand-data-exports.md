@@ -1,0 +1,14 @@
+# Support external databases and on-demand data exports
+
+Deployment Makefiles support both locally managed databases and **external databases** across `db-export`, `db-restore`, and `db-clean`. Locally managed databases execute inside the deployment's database container via `podman exec`, starting it temporarily when stopped, whereas **external databases** run through an ephemeral, digest-pinned client container that inherits the deployment's effective network settings and TLS CA mounts from its **effective Quadlet settings** while excluding uploads, logs, caches, and secrets. Storage targets (`storage-export`, `storage-restore`, `storage-clean`) remain scoped to locally managed upload trees.
+
+On-demand `db-export` and `storage-export` produce local outputs in the exact format accepted by `db-restore` and `storage-restore`, written under deployment-user ownership with strict `0600` file and `0700` directory permissions. Database exports authenticate with the application's configured non-root credentials from the **runtime env file** and emit raw `mysqldump` output without rewriting `DEFINER` clauses, ensuring restore-time privilege or ownership problems surface consistently rather than being masked or introducing stream-rewriting corruption.
+
+Data-operation implementations and their fixture verification remain consumer-owned rather than being added to the shared Bash contract modules or conformance suite. Database engines, named database topologies, and upload layouts vary across deployments, so keeping data operations outside the shared contract preserves a universal vendored contract and avoids contract pin churn across consumers.
+
+## Considered Options
+
+- **Restrict `db-*` targets to locally managed database containers or require host-installed database clients.** Keeps deployment scripts simpler at the cost of forcing operators on **external databases** back to ad-hoc host commands and creating unpinned host-package drift.
+- **Add export helpers or assertions to the shared contract modules and conformance suite.** Centralizes reusable shell code at the cost of coupling the universal contract to stack-specific database engines and storage layouts and triggering contract pin churn for every consumer.
+- **Use root or dedicated backup credentials, or rewrite `DEFINER` clauses during export.** Allows dumping foreign-definer objects and normalizing dump metadata at the cost of expanding credential surface, risking SQL data corruption from stream rewriting, and hiding privilege or ownership mismatches until restore time.
+- **Build scheduled, encrypted, or offsite backup orchestration into the Makefile.** Provides turnkey disaster recovery from one interface at the cost of turning an on-demand deployment tool into a backup scheduler with key-management and storage-backend coupling.
