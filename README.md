@@ -17,8 +17,8 @@ the deployment user to own and be able to read the file, with no group or other
 permissions. Mode `0400` also works.
 
 For a Laravel deployment with a database migration, run the following as the deployment
-user after backing up the database. Use `vapor` or `app` for stacks that expose those
-dispatchers.
+user after exporting the database (such as with `make db-export` where available). Use
+`vapor` or `app` for stacks that expose those dispatchers.
 
 ```sh
 cd parcel-make
@@ -83,12 +83,16 @@ reports retained images, configuration and persistent data.
 
 `make help` lists `rebuild` under **Release**. It lists `UNSAFE=0|1` and `RESTART=0|1`
 under **Options**. Both default to `0` and accept only the literal values `0` and `1`.
-Use them on `install`, `rebuild` and the deployment's `db-restore`, `db-clean`,
-`storage-restore` and `storage-clean` targets, where available.
+Use `UNSAFE=0|1` on `install`, `rebuild`, mutating data targets (`db-restore`, `db-clean`,
+`storage-restore`, `storage-clean`), and read-only export targets (`db-export`,
+`storage-export`), where available. Use `RESTART=0|1` only on `install`, `rebuild`, and
+mutating data targets; `db-export`, `storage-export`, and `uninstall` reject `RESTART=1`.
 
 `UNSAFE=1` allows these operations while deployment members are running. It bypasses
 only the stopped-unit and stopped-container checks. The deployment lock, pending-job
-and integrity checks, and interactive clean confirmations still apply.
+and integrity checks, and interactive clean confirmations still apply. Live `db-export`
+and `storage-export` emit a factual stderr warning only when application workloads were
+actually active.
 
 With `RESTART=0`, `make install UNSAFE=1` or `make rebuild UNSAFE=1` updates the
 registered images while running containers keep their observed images until `make

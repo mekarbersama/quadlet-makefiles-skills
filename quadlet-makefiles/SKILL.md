@@ -159,25 +159,30 @@ provisions it with mode `0600`. On existing deployment hosts, preserve active
 2. Stage owned definitions beside their destinations under `${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd/` for Quadlets and `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/` for native units. Include the release inventory on the entry definition and the exact local `Image=` tag and `Pull=never` on application containers. Refresh owned definitions on every install, including image cache hits. Put operator settings in the adjacent drop-in directories.
 3. For a container with a readable legacy `<app>.conf`, preserve it and skip all four numbered defaults. Treat an unreadable or dangling legacy entry as an error. Otherwise seed the missing `20-environment.conf`, `20-logging.conf`, `20-publish-port.conf` and `20-restart-policy.conf` independently. Skip the environment default if it would add a second runtime env file alongside an existing `EnvironmentFile=` path. Publish complete files with atomic create-if-absent semantics, verify readability and preserve operator files such as `10-boot.conf`. To change the port, edit the active mapping in its existing file. Additional `PublishPort=` values accumulate unless reset. If the legacy entry appears during publication or reload, fail and preserve it.
 4. Before changing registration, durably record the transaction intent and before-images or prior absence of affected owned definitions, the managed boot link and any default drop-ins to be created. Use private persistent state and retain the staged identities and contents needed to distinguish deployment changes from operator edits. Atomically publish the registration journal and flush it and its recovery data before mutating the host. Recover pending registration under the deployment mutation lock before a new registration operation needs Git or starts changing files.
-5. Publish or remove the owned definitions, validate effective Quadlet settings for registration, and reload with `systemctl --user daemon-reload`. For install and rebuild, require `LoadState=loaded`, the correct `SourcePath` for generated services and `FragmentPath` for native units, then refresh and revalidate effective settings and image IDs. For uninstall, verify the owned definitions were removed. Mark completion durably after verification. Report the entry unit, installed paths, selected images and resulting runtime state. On uninstall report removed paths and retained images, drop-ins, runtime env files, persistent volumes, directories and external databases by actual path or resource name.
+5. Publish or remove the owned definitions, validate effective Quadlet settings for registration, and reload with `systemctl --user daemon-reload`. For install and rebuild, require `LoadState=loaded`, the correct `SourcePath` for generated services and `FragmentPath` for native units, then refresh and revalidate effective settings and image IDs. For uninstall, verify the owned definitions were removed. Mark completion durably after verification. Report the entry unit, installed paths, selected images and resulting runtime state. On uninstall report removed paths and retained images, drop-ins, runtime env files, persistent volumes, directories and **external databases** by actual path or resource name.
 6. On registration failure or interruption, recover the prior registration or its prior absence. Preserve running deployment members during live rollback. Restore only transaction-owned changes, including any managed boot link. When undoing a seeded default, capture the directory entry before checking that its identity and contents still match what the deployment created. Preserve operator edits and replacements. Restore entries without overwriting newer files. Retain and report the journal and backups if recovery collides or fails. Reload the user manager after restoring the registration, and report a failed recovery reload with `systemctl --user daemon-reload` as the retry command.
 
 ### Opt in to live changes or restart after success
 
 Export `UNSAFE` and `RESTART` with defaults of `0`. Require the exact values `0` or
-`1`, rejecting empty and invalid values before host mutations. Both options apply to
-`install`, `rebuild` and the exposed data targets `db-restore`, `db-clean`,
-`storage-restore` and `storage-clean`.
+`1`, rejecting empty and invalid values before host mutations. `UNSAFE=0|1` applies to
+`install`, `rebuild`, mutating data targets (`db-restore`, `db-clean`, `storage-restore`,
+`storage-clean`), and read-only export targets (`db-export`, `storage-export`).
+`RESTART=0|1` applies only to `install`, `rebuild`, and mutating data targets;
+`db-export`, `storage-export`, and `uninstall` reject `RESTART=1`.
 
 - `UNSAFE=1` skips only the stopped-unit and stopped-container checks. Keep `flock`,
   pending systemd job checks, ownership and symlink checks, conflict detection,
-  effective Quadlet validation, image ID verification and interactive confirmations.
-- `RESTART=1` runs `systemctl --user restart <entry>` while holding the deployment
-  mutation lock after the primary operation commits and its cleanup succeeds. Finish
-  the registration journal and release locks needed by pre-start verification before
-  invoking systemd. Wait for temporary database maintenance cleanup before restarting.
-  Start the entry if it was stopped. Skip the restart on failure or cancelled
-  confirmation. Propagate a failed restart and leave the committed changes in place.
+  effective Quadlet validation, image ID verification and interactive confirmations. Live
+  `db-export` and `storage-export` emit a factual stderr warning only when application
+  workloads were actually active.
+- `RESTART=1` (mutating targets only) runs `systemctl --user restart <entry>` while
+  holding the deployment mutation lock after the primary operation commits and its cleanup
+  succeeds. Finish the registration journal and release locks needed by pre-start
+  verification before invoking systemd. Wait for temporary database maintenance cleanup
+  before restarting. Start the entry if it was stopped. Skip the restart on failure or
+  cancelled confirmation. Propagate a failed restart and leave the committed changes in
+  place.
 - With `RESTART=0`, live install and rebuild report that running deployment members
   keep their previous observed images until `make restart`. A failure-triggered restart
   or scheduled timer can start a member on the newly registered image before that
@@ -231,8 +236,8 @@ drop-ins before install replaces owned definitions. Keep a readable legacy `<app
 intact and reconcile overrides so each intended port is published once.
 
 Run `make stop` and then install the desired release. Use `make config` to check the
-retained site settings. Back up the database before running any migrations through
-the application dispatcher. Then run `make start` and `make probe`
+retained site settings. Export the database (such as with `make db-export` where exposed) before running any
+migrations through the application dispatcher. Then run `make start` and `make probe`
 separately. To roll back, verify the older release supports the current schema and use
 its exact `COMMIT` and `GENERATION`. For example, these commands prepare two build
 generations for a new source revision, then register the first.
@@ -279,24 +284,27 @@ terminals. Preserve the framework's production confirmation prompts for migratio
 and check schema compatibility before migrating a live release. Operators can use the
 same dispatcher for routes and other admin commands.
 
-Expose `make db-restore`, `make db-clean`, `make storage-restore` or `make
-storage-clean` only for local data the deployment manages. Keep those implementations in
-the consumer, scope them to the configured database or upload tree, and document the
-required state, inputs and confirmation for destructive operations. Publish restored
-uploads with an atomic directory swap using `mv -T`. For a live `storage-restore
-UNSAFE=1 RESTART=0`, warn that active containers retain the previous bind-mounted
-directories and require `make restart` to observe the restored uploads.
+Expose optional `make db-export`, `make db-restore`, and `make db-clean` for locally
+managed databases and **external databases** (including optional named databases), and
+expose optional `make storage-export`, `make storage-restore`, and `make storage-clean`
+only for locally managed `public` and `private` uploads. Keep those implementations in the
+consumer. Read [DATA-OPERATIONS.md](DATA-OPERATIONS.md) whenever authoring, reviewing, or
+operating `db-export`, `db-restore`, `db-clean`, `storage-export`, `storage-restore`, or
+`storage-clean`.
 
 ### Help and development
 
 Use `make help` as the default target. List public targets and their options under
 **Release**, **Service**, **Application & Data**, **Options**, and **Development**, in
-that order. Put `rebuild` under **Release** and document `UNSAFE=0|1` and `RESTART=0|1`
-with their defaults and scope under **Options**. Include accepted values and defaults
-for `COMMIT`, `GENERATION`, `REBUILD` and `CMD`. Remove the retired `image-prune`
-target and `DRY_RUN` option. Use the help module to align and wrap entries to stdout's
-terminal width even if stdin is redirected. Fall back to 80 columns and use a 60-column
-minimum.
+that order. Put `rebuild` under **Release** and list exposed data targets (`db-export`,
+`db-restore`, `db-clean`, `storage-export`, `storage-restore`, `storage-clean`) under
+**Application & Data**. Under **Options**, document `UNSAFE=0|1` (including `db-export`
+and `storage-export`) separately from `RESTART=0|1` (mutating targets only) with their
+defaults and scopes, document `SQL`, `STORAGE_APP`, and `[DATABASE]` (for export and
+restore) where exposed, and include accepted values and defaults for `COMMIT`,
+`GENERATION`, `REBUILD`, and `CMD`. Remove the retired `image-prune` target and `DRY_RUN`
+option. Use the help module to align and wrap entries to stdout's terminal width even if
+stdin is redirected. Fall back to 80 columns and use a 60-column minimum.
 
 ## Vendor and verify the contract
 
@@ -349,7 +357,10 @@ assertion artifacts and the host log from the snapshot.
 Use disposable consumer suites to cover app-specific probe and dispatcher behavior,
 runtime env file paths and permissions, effective settings drift, config redaction,
 interrupted registration and image publication, and persistent data retention after
-rollback and uninstall. If real-host acceptance is in scope, use a disposable
-rootless Podman and user-systemd host to check
-boot enablement, group restart, timers, observed images, application readiness and data
-persistence. Report fixture and host results separately.
+rollback and uninstall. Data operations and their fixture verification remain
+consumer-owned with no shared contract module or conformance hook; follow
+[DATA-OPERATIONS.md](DATA-OPERATIONS.md) for required offline disposable fixture checks
+and conditional real-host acceptance expectations. If real-host acceptance is in scope,
+use a disposable rootless Podman and user-systemd host to check boot enablement, group
+restart, timers, observed images, application readiness and data persistence. Report
+fixture and host results separately.
