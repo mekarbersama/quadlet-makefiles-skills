@@ -44,6 +44,32 @@ config` displays the installed definitions and drop-ins with inline credentials 
 and leaves runtime env files unopened. Run `make help` to see the available targets and
 options.
 
+## Run multiple deployment instances
+
+Omit `AS` for the existing default `parcel`. To run `parcel-staging` alongside it,
+provision `${XDG_CONFIG_HOME:-$HOME/.config}/parcel-staging/.env` as above and
+configure a distinct host port in the staging container's exact Quadlet drop-in.
+Check database and storage destinations before starting. From `parcel-make` with
+the default already running, run these commands.
+
+```sh
+make install AS=staging
+make config AS=staging
+make start AS=staging
+make probe AS=staging
+make probe
+```
+
+Both deployment instances share the application checkout, local images and build
+generation records. Each has its own registration, units, containers, network,
+volumes, runtime env file, boot policy and runtime state. Install reports the
+effective port mappings without scanning siblings.
+
+Pass `AS=<name>` on the Make command line each time. Shell exports are ignored.
+Empty `AS=` and `AS=default` fail. Shared targets (`repo-clone`, `repo-clean`,
+standalone `build`, `daemon-reload`, `help`, `test`) and bare `make` reject the option.
+`make -j build install AS=staging` folds the build into one install.
+
 ## Prepare or roll back a release
 
 ```sh
@@ -77,19 +103,21 @@ Manage unused local images with `podman image rm` or `podman image prune`. A sto
 registration whose containers were removed can lose its images to `podman image prune -a`.
 `make repo-clean` removes the application checkout. `make uninstall` requires a stopped
 deployment and rejects `UNSAFE=1` and `RESTART=1`. It removes the registration and
-reports retained images, configuration and persistent data.
+reports **Removed** (owned units, managed boot link and completed journal),
+**Retained instance resources** (configuration and persistent data) and
+**Retained shared resources** (application checkout, local images and build generation records).
 
 ## Change a live deployment or restart after a change
 
-`make help` lists `rebuild` under **Release**. It lists `UNSAFE=0|1` and `RESTART=0|1`
-under **Options**. Both default to `0` and accept only the literal values `0` and `1`.
+`make help` lists `rebuild` under **Release**. It lists `AS=<name>`, `UNSAFE=0|1` and
+`RESTART=0|1` under **Options**. The two flags default to `0` and accept only the literal values `0` and `1`.
 Use `UNSAFE=0|1` on `install`, `rebuild`, mutating data targets (`db-restore`, `db-clean`,
 `storage-restore`, `storage-clean`), and read-only export targets (`db-export`,
 `storage-export`), where available. Use `RESTART=0|1` only on `install`, `rebuild`, and
 mutating data targets; `db-export`, `storage-export`, and `uninstall` reject `RESTART=1`.
 
 `UNSAFE=1` allows these operations while deployment members are running. It bypasses
-only the stopped-unit and stopped-container checks. The deployment lock, pending-job
+only the stopped-unit and stopped-container checks. The instance lock, pending-job
 and integrity checks, and interactive clean confirmations still apply. Live `db-export`
 and `storage-export` emit a factual stderr warning only when application workloads were
 actually active.
@@ -122,7 +150,11 @@ bash scripts/sync-contract.sh --check "$revision" "$consumer_checkout"
 Commit the consumer's `scripts/production-contract/` directory, including `PIN` and
 `SHA256SUMS`, and run `make test` in that checkout. It checks vendored contents first
 and then runs the public Make conformance suite and the consumer's other disposable
-fixtures offline.
+fixtures offline. When updating `PIN`, keep the default fixture and add
+`contract_as_entry`, `contract_as_members` and `contract_as_definitions` for mandatory
+side-by-side conformance (`contract_as_name` defaults to `staging`). Update both
+state hooks to accept an instance name or an empty string and include per-record
+lines in `contract_snapshot`. See the [fixture contract](quadlet-makefiles/contract/conformance.sh).
 
 Run the canonical repository's Bash fixture suites from its root.
 

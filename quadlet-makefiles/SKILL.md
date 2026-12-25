@@ -1,6 +1,6 @@
 ---
 name: quadlet-makefiles
-description: Author, review, or operate a standalone Quadlet deployment Makefile for commit-tagged releases on rootless Podman and user systemd.
+description: Author, review, or operate a standalone Quadlet deployment Makefile for multi-instance (AS=<name>) deployments and commit-tagged releases on rootless Podman and user systemd.
 ---
 
 # Quadlet Makefiles
@@ -45,6 +45,72 @@ Suppress stderr only for intentional capability or existence probes with a handl
 fallback, such as terminal width detection or using the original Quadlet definition
 path when resolution fails. Never suppress stderr if the failure aborts the operation.
 
+## Target a deployment instance
+
+Omit `AS` to operate the default unnamed **deployment instance** (`<instance>` is
+`<app>`). Supply an **instance name** on the Make command line, e.g.
+`make install AS=staging`, for `<app>-<name>`. It can run alone or alongside the
+default under the same Linux deployment user. Share the application checkout,
+local commit-tagged images and immutable build generation records. Isolate each
+registration, unit set, container, network, volume, runtime env file and boot policy.
+
+Use the deployment user's XDG configuration, data and state roots (defaulting to
+`~/.config`, `~/.local/share` and `~/.local/state`). Keep flat sibling directories.
+
+| Path | Contents |
+| --- | --- |
+| `<config>/<instance>/.env` | Default runtime env file |
+| `<data>/<instance>/` | Persistent application data |
+| `<state>/<app>/` | Build generation records and **shared repository lock** |
+| `<state>/<instance>/` | Registration journal, runtime state and **instance lock** |
+
+The state directories coincide on the default, with distinct lock files and zero host
+migration. Reject symlinked state directories and lock files. Never create a state
+directory for a read-only command or a misspelled, unregistered instance on an
+operation requiring registration.
+
+### Route and validate AS
+
+Accept `AS=<name>` on `install`, `rebuild`, `uninstall`, `start`, `stop`, `restart`,
+`status`, `enable`, `disable`, `reset-failed`, `logs`, `probe`, `config`, `members`,
+the stack dispatcher and exposed data targets. Reject it on shared targets
+(`repo-clone`, `repo-clean`, standalone `build`, `daemon-reload`, `help`, `test`)
+and bare `make AS=<name>`. Apply two guards before locking or changing state.
+
+1. In Make, set global `unexport AS`. Only inside `ifeq ($(origin AS),command line)`,
+   reject empty `$(value AS)` and inspect `MAKECMDGOALS` at parse time. When both
+   `build` and `install` are requested, fold `build` into a recipe-free `build: install`
+   so `make -j build install AS=<name>` also runs once. Reject any remaining shared
+   goal before any recipe starts. Use pure Make so dry runs stay side-effect-free.
+   On instance targets use `private override export AS := $(value AS)` inside that
+   conditional. Never expand the supplied text. Ignore built-in `AS = as` and shell exports.
+2. At Bash entry call `contract_instance_resolve <app> [suffix ...]` or, on shared
+   actions, `contract_instance_reject <target>`. Both capture the input and immediately
+   `unset AS`, even on failure, before spawning children. Propagate errors. On success
+   the resolver sets `contract_instance` and `contract_instance_name` (empty on default).
+
+Reject explicit `AS=`, exact `AS=default` (advise omission) and any name outside
+`^[a-z0-9]+(-[a-z0-9]+)*$`. Never normalize. Pass every managed member and resource
+suffix without the leading dash so each named unit stem, including suffixes, stays
+within 55 bytes (63 with `systemd-`). Reject exact or hyphen-delimited trailing
+matches for `network`, `volume`, `pod`, `image`, `build`, `artifact`, `release-check`,
+consumer suffixes and prefixes derived by splitting one consumer suffix before
+another. For example, `api-worker` and `worker` also reserve `api` and endings like
+`-api`. Otherwise `staging` and `staging-canary` can coexist.
+
+### Order the locks
+
+Use `contract_lock <path> [fd_var]` with an existing parent. For early release pass
+a descriptor variable name and call `contract_unlock <fd>` with its value.
+
+- `repo-clone`, `repo-clean` and standalone offline `build` take only the shared repository lock.
+- Online `install` and `rebuild` take the instance lock first, then the shared repository
+  lock for selection and image preparation. Release the shared repository lock
+  immediately after preparation, before registration verification or restart.
+- Offline exact `install COMMIT=<sha> GENERATION=<n>` and purely instance-scoped
+  mutations take only the instance lock. Hold it through recovery, changes, verification,
+  cleanup and any requested restart. Never add a third lock for `daemon-reload`.
+
 ## Select a source revision and prepare a release
 
 | Command | Behavior |
@@ -52,17 +118,19 @@ path when resolution fails. Never suppress stderr if the failure aborts the oper
 | `make repo-clone [COMMIT=<full-sha>]` | Create the application checkout or fetch and prune published branch heads from the configured origin. A pin must be a full 40-hex commit SHA reachable from a published origin branch. Detach at the pin or select and fast-forward the configured release branch. Publish a new application checkout only after selection succeeds. |
 | `make repo-clean` | Remove only the verified application checkout. An absent application checkout is success. The deployment helpers, registration and local images remain available. |
 | `make build [REBUILD=1]` | Prepare a release from the selected HEAD, including a detached pin, without fetching or selecting another source revision. Before looking up images, reject tracked edits, untracked non-ignored files, in-progress Git operations and index flags that hide changes. If the application checkout is absent, direct the operator to `make repo-clone`. Prebuilding leaves the registration and runtime state unchanged. |
-| `make install [COMMIT=<full-sha>] [REBUILD=1]` | Select the source revision online as in `repo-clone`, prepare the release and register it. An unpinned install after a pin selects the current tip of the configured release branch. |
-| `make install COMMIT=<full-sha> GENERATION=<n>` | Verify the exact release against its local record and image IDs, then register it. Accept a non-negative build generation, including an explicit `GENERATION=0`, and require `REBUILD=0` or omission of that option. This path works offline and after `repo-clean`, without recreating the application checkout. |
-| `make rebuild` | Read the installed source revision and run the equivalent of `make install COMMIT=<installed-sha> REBUILD=1`. Require an owned registration. Reject supplied `COMMIT`, `GENERATION` and `REBUILD` values, including explicit empty values. |
-| `make uninstall` | Remove the stopped, owned registration. Reject `UNSAFE=1` and `RESTART=1`. |
+| `make install [AS=<name>] [COMMIT=<full-sha>] [REBUILD=1]` | Select the source revision online as in `repo-clone`, prepare the release and register it. An unpinned install after a pin selects the current tip of the configured release branch. |
+| `make install [AS=<name>] COMMIT=<full-sha> GENERATION=<n>` | Verify the exact release against its local record and image IDs, then register it. Accept a non-negative build generation, including an explicit `GENERATION=0`, and require `REBUILD=0` or omission of that option. This path works offline and after `repo-clean`, without recreating the application checkout. |
+| `make rebuild [AS=<name>]` | Read the installed source revision and run the equivalent of `make install [AS=<name>] COMMIT=<installed-sha> REBUILD=1`. Require an owned registration. Reject supplied `COMMIT`, `GENERATION` and `REBUILD` values, including explicit empty values. |
+| `make uninstall [AS=<name>]` | Remove the stopped, owned registration. Reject `UNSAFE=1` and `RESTART=1`. |
 
 Both install forms and `rebuild` accept `UNSAFE=0|1` and `RESTART=0|1`. Under the
-deployment mutation lock, `rebuild` validates the registration inventory and reads its
+instance lock, `rebuild` validates the registration inventory and reads its
 source revision even if its old images are missing. Select that revision online,
 recreate the application checkout if needed, verify publication on origin and materialize
 submodules. Build `latest + 1` for that source revision and register the new references
-and full image IDs.
+and full image IDs only for the selected deployment instance. For example,
+`make rebuild AS=staging` reads staging's installed source revision and advances
+the shared build generation while preserving the default registration.
 
 Before using an existing application checkout, verify its fixed path, Git root and
 directory, expected origin and local ownership marker. Reject foreign paths and
@@ -89,14 +157,6 @@ secrets out of the build context. During online selection, materialize recorded
 submodule revisions for offline builds. Building with the Git remote offline still
 requires the recipe's base images and dependencies.
 
-Hold the deployment mutation lock outside the application checkout through selection,
-image preparation, registration verification, recovery and any requested restart.
-Share it across Make processes for maintenance and lifecycle mutations. If there is a
-separate application checkout lock, preserve its path and use a consistent acquisition
-order. For `make -j build install`, make the requested `build` depend on `install`
-without a second recipe.
-A standalone build still runs offline.
-
 Build under temporary tags and verify each image ID before publishing the complete
 release. Pass the SHA-256 digest of the actual deployment build inputs as
 `contract_recipe_revision` for each new build. Under the application's XDG state
@@ -121,14 +181,22 @@ registration whose containers were removed can lose its images to `podman image 
 
 ## Choose the entry unit and verify releases before start
 
+Render concrete `<instance>`-prefixed Quadlet and native units and all cross-file
+references. Avoid `@` templates. Give each deployment instance its own `.network`
+so containers can use role-based aliases such as `NetworkAlias=db`. Alongside the
+consumer ownership marker write `# Instance=<instance>` on every managed definition.
+Require an exact match before adoption, refresh or removal. Only on the default
+accept a missing header and write `# Instance=<app>` on refresh. Reject mismatches
+everywhere.
+
 Use the Quadlet-generated service for an application with one registered container. For
-multiple containers operated together, use a native user `<app>.target` and individual
+multiple containers operated together, use a native user `<instance>.target` and individual
 Quadlets, including when members share an image. Temporary build, migration and admin
 containers are outside the registration. Give the native target
 `WantedBy=default.target` and have it pull in long-running services and timers. Use
 `PartOf=` on long-running services and timers for group stop and restart. The timer
 starts its one-shot service. When group shutdown must also stop an active
-timer-triggered job, use `StopPropagatedFrom=<app>.target` on that service.
+timer-triggered job, use `StopPropagatedFrom=<instance>.target` on that service.
 
 Write one `# Recipe=<digest>` line and one ordered `# Image=<reference> <id>` line per
 release image into the installed entry definition. Use the native target definition or,
@@ -143,24 +211,31 @@ uses the installed release and works without the application checkout or Git rem
 For a native target, require a one-shot release-check service and order workloads after
 it with `Requires=` and `After=`. Ensure a later restart verifies again. For a
 single-container Quadlet, use `[Service] ExecStartPre=` to run the same verification.
-The hook must be able to run while a synchronous `systemctl start` holds the deployment
-mutation lock. Keep this pre-start verification independent of the application readiness
+The hook must be able to run while a synchronous `systemctl start` holds the instance
+lock. Keep this pre-start verification independent of the application readiness
 probe.
 
 ## Register or unregister the release
 
 Keep the **runtime env file** outside both repositories. For new deployments and
 newly seeded `20-environment.conf` drop-ins, default `EnvironmentFile=` to the expanded
-path `${XDG_CONFIG_HOME:-$HOME/.config}/<app>/.env`. Document how the deployment user
+path `${XDG_CONFIG_HOME:-$HOME/.config}/<instance>/.env`. Document how the deployment user
 provisions it with mode `0600`. On existing deployment hosts, preserve active
 `EnvironmentFile=` paths.
 
-1. Verify local rootless Podman 5+, a running user manager and no pending systemd jobs. Require stopped deployment units and containers unless `UNSAFE=1` is allowed for this operation. Derive writable mount ownership from the runtime identity and rootless user-namespace mapping. Verify ownership markers and loaded unit identities before changing definitions. Refuse conflicts, foreign definitions and symlinked definitions.
+1. Verify local rootless Podman 5+ and a running user manager. Check pending jobs with `contract_systemd_check_pending_jobs <unit>...` for only this instance's deployment members. Block on matching jobs or query failure. Require stopped deployment units and containers unless `UNSAFE=1` is allowed for this operation. Derive writable mount ownership from the runtime identity and rootless user-namespace mapping. Verify ownership markers and loaded unit identities before changing definitions. Require writable host bind mounts to resolve strictly inside this instance's own data or state directory. Shared read-only files such as TLS CA bundles are allowed. Reuse retained volumes and directories on reinstall of the same instance. Refuse cross-layer shadowing (e.g. a native unit masking a generated service), conflicts, foreign definitions and symlinked definitions.
 2. Stage owned definitions beside their destinations under `${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd/` for Quadlets and `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/` for native units. Include the release inventory on the entry definition and the exact local `Image=` tag and `Pull=never` on application containers. Refresh owned definitions on every install, including image cache hits. Put operator settings in the adjacent drop-in directories.
-3. For a container with a readable legacy `<app>.conf`, preserve it and skip all four numbered defaults. Treat an unreadable or dangling legacy entry as an error. Otherwise seed the missing `20-environment.conf`, `20-logging.conf`, `20-publish-port.conf` and `20-restart-policy.conf` independently. Skip the environment default if it would add a second runtime env file alongside an existing `EnvironmentFile=` path. Publish complete files with atomic create-if-absent semantics, verify readability and preserve operator files such as `10-boot.conf`. To change the port, edit the active mapping in its existing file. Additional `PublishPort=` values accumulate unless reset. If the legacy entry appears during publication or reload, fail and preserve it.
-4. Before changing registration, durably record the transaction intent and before-images or prior absence of affected owned definitions, the managed boot link and any default drop-ins to be created. Use private persistent state and retain the staged identities and contents needed to distinguish deployment changes from operator edits. Atomically publish the registration journal and flush it and its recovery data before mutating the host. Recover pending registration under the deployment mutation lock before a new registration operation needs Git or starts changing files.
-5. Publish or remove the owned definitions, validate effective Quadlet settings for registration, and reload with `systemctl --user daemon-reload`. For install and rebuild, require `LoadState=loaded`, the correct `SourcePath` for generated services and `FragmentPath` for native units, then refresh and revalidate effective settings and image IDs. For uninstall, verify the owned definitions were removed. Mark completion durably after verification. Report the entry unit, installed paths, selected images and resulting runtime state. On uninstall report removed paths and retained images, drop-ins, runtime env files, persistent volumes, directories and **external databases** by actual path or resource name.
+3. Limit legacy `production.env` and `<app>.conf` compatibility to the default deployment instance. On the default, for a container with a readable legacy `<app>.conf`, preserve it and skip all four numbered defaults. Treat an unreadable or dangling legacy entry as an error. For all other containers seed the missing `20-environment.conf`, `20-logging.conf`, `20-publish-port.conf` and `20-restart-policy.conf` independently in exact `<unit>.d/` only. Skip the environment or port default when exact drop-ins already set `EnvironmentFile=` or `PublishPort=`, respectively. On the default also skip the environment default for any active `EnvironmentFile=` path. Publish complete files with atomic create-if-absent semantics, verify readability and preserve operator files such as `10-boot.conf`. To change the port, edit the active mapping in its existing file. Additional `PublishPort=` values accumulate unless reset. On the default, if the legacy entry appears during publication or reload, fail and preserve it.
+4. Before changing registration, durably record the transaction intent and before-images or prior absence of affected owned definitions, the managed boot link and any default drop-ins to be created. Use private persistent state in `<state>/<instance>/` and retain the staged identities and contents needed to distinguish deployment changes from operator edits. Atomically publish the registration journal and flush it and its recovery data before mutating the host. Recover pending registration under the instance lock before a new registration operation needs Git or starts changing files.
+5. Publish or remove the owned definitions, validate effective Quadlet settings for registration, and reload with `systemctl --user daemon-reload`. For install and rebuild, require `LoadState=loaded`, the correct `SourcePath` for generated services and `FragmentPath` for native units, then refresh and revalidate effective settings and image IDs. For uninstall, verify the owned definitions were removed. Mark completion durably after verification. Report the entry unit, installed paths, selected images and resulting runtime state. In the install summary print effective `PublishPort=` mappings. Operators allocate distinct ports. Never scan siblings.
 6. On registration failure or interruption, recover the prior registration or its prior absence. Preserve running deployment members during live rollback. Restore only transaction-owned changes, including any managed boot link. When undoing a seeded default, capture the directory entry before checking that its identity and contents still match what the deployment created. Preserve operator edits and replacements. Restore entries without overwriting newer files. Retain and report the journal and backups if recovery collides or fails. Reload the user manager after restoring the registration, and report a failed recovery reload with `systemctl --user daemon-reload` as the retry command.
+
+For both default and named deployments, have `make uninstall` report three groups by actual path or
+resource name. Leave sibling registrations and resources untouched.
+
+- **Removed** — only the selected instance's owned definitions, managed boot link and completed journal.
+- **Retained instance resources** — drop-ins, runtime env files, persistent volumes, directories and **external databases**.
+- **Retained shared resources** — application checkout, local images and build generation records.
 
 ### Opt in to live changes or restart after success
 
@@ -177,7 +252,7 @@ Export `UNSAFE` and `RESTART` with defaults of `0`. Require the exact values `0`
   `db-export` and `storage-export` emit a factual stderr warning only when application
   workloads were actually active.
 - `RESTART=1` (mutating targets only) runs `systemctl --user restart <entry>` while
-  holding the deployment mutation lock after the primary operation commits and its cleanup
+  holding the instance lock after the primary operation commits and its cleanup
   succeeds. Finish the registration journal and release locks needed by pre-start
   verification before invoking systemd. Wait for temporary database maintenance cleanup
   before restarting. Start the entry if it was stopped. Skip the restart on failure or
@@ -210,6 +285,24 @@ Use `contract_quadlet_require_value` for a single required value and
 containers use the selected registered images and `Pull=never`, and validate runtime
 configuration, ports, resources and ownership as appropriate.
 
+Reject `ServiceName=`. Allow `ContainerName=`, `NetworkName=`, `VolumeName=` and
+`PodName=` only when absent or exactly the expected instance-scoped resource name.
+
+For named instances, validate both layers and report offending file paths.
+
+- Query `contract_quadlet_values <definition> <section> <key> <array> [scope]`
+  with `exact` for exact drop-ins or `broader` for inherited values. Use
+  `contract_quadlet_reject_broader_values <definition> <section> <key>...`
+  to reject surviving `EnvironmentFile=`, `PublishPort=` and all `[Install]`
+  directives from truncated `<prefix>-.<ext>.d/`, template or type-wide
+  `<ext>.d/` drop-ins. Exact overrides or empty resets must remove inherited
+  values completely. A second port mapping alone leaves the first active.
+- For native units and generated services use
+  `contract_systemd_reject_prefix_values <unit> <section> <key>...` to reject
+  `EnvironmentFile=`, `ExecStart=`, `ExecStartPre=` and all `[Install]` directives
+  supplied by truncated native `<prefix>-.<type>.d/` drop-ins. This restriction
+  leaves exact and type-wide native drop-ins and benign shared settings available.
+
 For both forms of `make install` and for `make rebuild`, resolve the runtime env file
 from the **effective Quadlet settings** after overrides and resets. Check each active
 `EnvironmentFile=` path, including custom paths. Require the deployment user to own
@@ -222,7 +315,8 @@ Keep validation snapshots in the same shell across the reload. Afterward, use
 surviving values for multi-value and unfamiliar directives. A comment or shadowed scalar
 change can leave effective settings equivalent. A changed effective setting aborts
 registration and triggers rollback while retaining operator edits. Revalidate the
-refreshed values before committing.
+refreshed values before committing. Refresh preserves origin scope even when values
+compare equal. Repeat both isolation checks after reload.
 
 ### Upgrade or roll back
 
@@ -254,17 +348,20 @@ make probe
 
 ## Operate the registered release
 
-These commands run from `<app>-make`, including after `make repo-clean`.
+These commands run from `<app>-make`, including after `make repo-clean`. Add
+`AS=<name>` to each instance command when operating a named deployment instance.
+Only `daemon-reload` in this table is shared. New named instances start disabled at
+boot until explicitly enabled.
 
 | Command | Behavior |
 | --- | --- |
 | `make start`, `make stop`, `make restart`, `make status` | Invoke user systemd on the entry unit alone. Use the separate member inventory for unit-by-unit status. |
 | `make daemon-reload` | Reload the deployment user's systemd manager. |
-| `make enable`, `make disable` | Change boot policy idempotently while preserving runtime state. For a native target, manage the owned startup link in `default.target.wants` and preserve operator-authored links. For a generated service, manage the `90-production-boot.conf` Quadlet `[Install]` drop-in marked `# Managed by the production Makefile boot policy` and reload. Preserve operator-authored files and report a conflict if a separate policy still enables the unit. On reload failure recover the previous managed policy and report the retry command. |
+| `make enable`, `make disable` | Change boot policy idempotently while preserving runtime state. For a native target, manage the owned startup link at `default.target.wants/<instance>.target` and preserve operator-authored links. For a generated service, manage the `90-production-boot.conf` Quadlet `[Install]` drop-in marked `# Managed by the production Makefile boot policy` and reload. Preserve operator-authored files and report a conflict if a separate policy still enables the unit. On reload failure recover the previous managed policy and report the retry command. |
 | `make reset-failed` | Reset failure state and start-rate counters for the entry unit and every other deployment member, including timers, timer-triggered services and release-check units. |
 | `make logs` | Show the latest 100 user-journal entries across the entry unit and all other deployment members, and follow until interrupted. |
-| `make probe` | Check application readiness independently of startup. Derive the endpoint from effective Quadlet settings, including the applicable port or proxy route and runtime configuration. Bound the request and verify the application's expected response. |
-| `make config` | Print installed definitions and their immediate `.conf` drop-ins, including dotfiles, in deterministic order with a `# <absolute-path>` heading per file. Read the definitions and drop-ins directly and leave referenced runtime env files unopened, even when missing. Redact an entire inline `Environment=` assignment containing a database credential such as `DB_PASSWORD`, a credential-bearing connection URL such as `DB_URL`, or a stack-specific runtime secret. Redact all continued lines of the assignment. |
+| `make probe` | Keep this strictly read-only. Require an owned registration and an active application unit for `<instance>` before probing so a running sibling cannot mask a stopped workload. Derive exactly one endpoint from this instance's effective Quadlet settings, port or proxy route and runtime configuration. Map wildcard binds `0.0.0.0` and `::` to `127.0.0.1` and `::1` respectively. Fail on missing, duplicate or ambiguous mappings. Bound the request and verify the application's expected response. |
+| `make config` | Print installed definitions and applicable `.conf` drop-ins in deterministic merge order. Use `contract_quadlet_dropins <definition> <array>` (include dotfiles) and `contract_systemd_dropins <unit> <array>` (ignore dotfiles) for native units and generated services. Repeat shared files under each affected member with a `# <absolute-path>` heading per file. Read the definitions and drop-ins directly and leave referenced runtime env files unopened, even when missing. Redact an entire inline `Environment=` assignment containing a database credential such as `DB_PASSWORD`, a credential-bearing connection URL such as `DB_URL`, or a stack-specific runtime secret. Redact all continued lines of the assignment. |
 | `make members` | Print a tab-separated inventory with `UNIT`, `ACTIVE`, `ENABLEMENT`, `PODMAN RESOURCE`, `REGISTERED IMAGE` and `OBSERVED IMAGE ID`. Include stopped members and use `-` for unavailable or inapplicable fields. Resolve Podman resource names using effective Quadlet settings and user-systemd specifier expansion when needed. Inspect full image IDs for existing containers, including stopped containers. Show the registered image separately from the observed image. |
 
 ### Application and data commands
@@ -277,7 +374,9 @@ The parser supports single and double quotes and backslash escapes, passes shell
 Make expansions, substitutions, metacharacters and globs literally, and rejects unclosed
 quotes and trailing backslashes.
 
-Under the deployment mutation lock, run the command in a temporary container using the
+Hold only the instance lock. Before first start, ensure `<instance>-network.service`
+is running idempotently. Strip `PublishPort=` mappings. Run the command in a
+temporary container named `<instance>-<role>-<pid>-<nonce>` using the
 verified registered image and the registration's runtime configuration. Support
 running and stopped registrations. Pass a TTY only when both stdin and stdout are
 terminals. Preserve the framework's production confirmation prompts for migrations
@@ -298,7 +397,8 @@ Use `make help` as the default target. List public targets and their options und
 **Release**, **Service**, **Application & Data**, **Options**, and **Development**, in
 that order. Put `rebuild` under **Release** and list exposed data targets (`db-export`,
 `db-restore`, `db-clean`, `storage-export`, `storage-restore`, `storage-clean`) under
-**Application & Data**. Under **Options**, document `UNSAFE=0|1` (including `db-export`
+**Application & Data**. Under **Options**, list `AS=<name>` once with its accepted
+format, unnamed default and target scope. Document `UNSAFE=0|1` (including `db-export`
 and `storage-export`) separately from `RESTART=0|1` (mutating targets only) with their
 defaults and scopes, document `SQL` and `STORAGE_APP` (for export and restore) and
 `[DATABASE]` (for `db-export`, `db-restore`, and `db-clean`) where exposed, and include
@@ -315,14 +415,15 @@ in the consumer.
 
 | Module | Integration |
 | --- | --- |
-| `checkout.sh` | Deployment locks, application checkout identity, published revision and cleanup checks. |
+| `instance.sh` | Resolve and validate instance names, reject AS on shared targets and unset AS. |
+| `checkout.sh` | Validate lock paths, acquire locks and release by descriptor. Verify application checkout identity, publication and safe cleanup. |
 | `generations.sh` | Prepare and verify images, record recipe provenance and select exact releases. |
-| `systemd.sh` | Entry unit lifecycle actions, boot policy, logging and failure reset. |
-| `quadlet-settings.sh` | Resolve effective Quadlet settings, assert values and detect changes across reload. |
+| `systemd.sh` | Entry unit lifecycle actions, boot policy, logging, failure reset, native drop-in discovery, prefix isolation and member-scoped pending jobs. |
+| `quadlet-settings.sh` | Enumerate drop-ins, resolve and validate values by scope and detect changes across reload. |
 | `members.sh` | List verified deployment members and registered and observed images. |
 | `help.sh` | Detect output width and format grouped help entries. |
 | `cmd.sh` | Parse raw dispatcher input into an argument array. |
-| `conformance.sh` | Exercise the public Make targets in a disposable consumer fixture. |
+| `conformance.sh` | Exercise public Make targets side by side while the default remains active during the named lifecycle. |
 
 From a canonical clone, set `revision` to an explicit full canonical Git commit SHA and
 `consumer_checkout` to the deployment repository path.
@@ -349,19 +450,51 @@ list the remaining deployment members in order in `contract_members`. Pair
 holds the image inventory. Use an empty name for definitions without an application
 `Image=` directive. Use distinct image IDs for fixture rebuilds. Record host calls in an
 initialized `contract_host_log` using Bash `%q` for each argument and make the journal
-double return promptly. Supply read-only observations `contract_snapshot`,
-`contract_boot_state`, `contract_runtime_state`, and `contract_stored_image_id REF`.
-Print the same runtime state after a successful start or restart. Resolve complete
-image references against the fixture image store and print their IDs. Exclude
-assertion artifacts and the host log from the snapshot.
+double return promptly.
 
-Use disposable consumer suites to cover app-specific probe and dispatcher behavior,
-runtime env file paths and permissions, effective settings drift, config redaction,
-interrupted registration and image publication, and persistent data retention after
-rollback and uninstall. Data operations and their fixture verification remain
-consumer-owned with no shared contract module or conformance hook; follow
-[DATA-OPERATIONS.md](DATA-OPERATIONS.md) for required offline disposable fixture checks
-and conditional real-host acceptance expectations. If real-host acceptance is in scope,
-use a disposable rootless Podman and user-systemd host to check boot enablement, group
-restart, timers, observed images, application readiness and data persistence. Report
-fixture and host results separately.
+Every fixture must also set `contract_as_entry`, `contract_as_members` and
+`contract_as_definitions` for the named deployment instance, following the same
+ordering and sharing the same parallel `contract_image_names` array. Optionally set
+`contract_as_name` (default `staging`). Keep the default inputs intact. Supply these
+read-only observations.
+
+- `contract_boot_state` and `contract_runtime_state` each receive one argument,
+  `""` for default or `"$contract_as_name"` for named. Print `enabled` or `disabled`
+  for boot and stable managed unit state for runtime, equal after start and restart.
+- `contract_stored_image_id REF` prints the local ID for a full reference and fails
+  if absent.
+- `contract_snapshot` prints stable paths, existence and contents or hashes for the
+  application checkout, local image store, deployment state and installed files.
+  Include both instances' boot and runtime state and one stable line per build
+  generation record containing `<sha>/<generation>` and the record contents or hash.
+  Exclude the host log and assertion artifacts.
+
+Keep three levels of verification distinct.
+
+1. Run every canonical `tests/*.sh` Bash suite for shared helpers, public Make
+   conformance and vendoring integrity.
+2. In consumer offline `make test`, supplement mandatory conformance with disposable
+   checks for ownership headers and default compatibility, journal recovery and
+   rollback isolation, interrupted image publication, effective settings drift,
+   both drop-in layers, exact seeding and legacy files, runtime env file permissions,
+   symlink and stray directory prevention, config redaction, uninstall reporting
+   and data retention, stopped-instance probe failure and dispatcher isolation.
+   Keep data operations and tests consumer-owned. Follow
+   [DATA-OPERATIONS.md](DATA-OPERATIONS.md) for both fixture and host checks.
+3. When in scope, report real-host acceptance separately. On a disposable rootless
+   Podman and user-systemd host run both instances under one deployment user with
+   distinct ports. Verify network DNS isolation with identical role aliases,
+   independent boot and lifecycle, group restart, timers, observed images,
+   `members`, `config`, `logs`, dispatcher and readiness on both. Stop one and
+   confirm its probe fails while the other runs. Round-trip named database and
+   storage operations where exposed and verify the default remains unaffected.
+
+### Adopt `AS=<name>` in an existing consumer
+
+1. Obtain deployment operator approval before any breaking migration. The default
+   `<app>` needs no host migration. Keep existing paths, drop-ins and boot identifiers.
+2. Update Make goals, CLI guards, raw exports, build folding and help.
+3. Update consumer helpers and scripts for instance selection, lock order, concrete
+   units, ownership, registration recovery, isolation, operations and data safeguards.
+4. Sync and check the contract, commit the new pin and checksums with the fixture
+   changes above, run `make test` and report any in-scope host acceptance separately.
