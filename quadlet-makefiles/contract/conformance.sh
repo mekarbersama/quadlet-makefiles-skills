@@ -172,7 +172,7 @@ _contract_check_sibling() {
         _contract_case_failure "$action changed default boot policy."
     [[ $(contract_runtime_state '') == "$default_runtime" ]] ||
         _contract_case_failure "$action changed default runtime."
-    if _contract_runtime_calls "$before" | grep -F -w -f "$contract_fixture/contract-default-units" > /dev/null; then
+    if _contract_runtime_calls "$before" | tr ' ' '\n' | grep -Fx -f "$contract_fixture/contract-default-units" > /dev/null; then
         _contract_case_failure "$action requested a default runtime change."
     fi
     _contract_shared_records "$latest" > "$contract_fixture/contract-current" || exit

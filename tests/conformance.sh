@@ -478,7 +478,7 @@ expect_rejected unsafe-by-default 'Make accepted a request that should fail: ins
 expect_rejected restart-after-failure 'GENERATION=999 RESTART=1 (rejected) changed runtime state.'
 expect_rejected restart-before-registration 'Expected restart after the registration reload: install'
 expect_rejected restart-leaves-failed 'Expected a running deployment after restart: install'
-contract_as_name=qa-blue
+contract_as_name=qa-parcel
 expect_rejected sibling-definition 'changed default definitions'
 expect_rejected sibling-boot 'changed default boot policy'
 expect_rejected sibling-runtime 'changed default runtime'
