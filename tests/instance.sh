@@ -34,7 +34,7 @@ invalid() {
         exit 1
     fi
     [[ ! -v AS && $contract_instance == parcel-old && $contract_instance_name == old ]]
-    grep -q AS "$diagnostic"
+    grep -q 'AS.*[.]$' "$diagnostic"
 }
 
 for bad in '' Bad a_b a.b 'a b' ' a' -a a- a--b '$(shell true)' é; do
@@ -78,5 +78,7 @@ for value in '' staging; do
     fi
     [[ ! -v AS ]]
     grep -q repo-clean "$diagnostic"
-    grep -q 'shared across deployment instances' "$diagnostic"
+    grep -q 'shared across deployment instances.*[.]$' "$diagnostic"
 done
+
+echo 'Shared instance tests passed.'
