@@ -11,6 +11,47 @@ if [[ ! -f $contract/checkout.sh ]]; then
 fi
 source "$contract/checkout.sh"
 
+assert_locked() {
+    local status=0
+    flock -n -E 75 "$1" true || status=$?
+    [[ $status == 75 ]] || die "Expected contention on $1, got status $status"
+}
+
+instance="$fixture/instance.lock"
+shared="$fixture/shared.lock"
+(
+    contract_lock "$instance"
+    assert_locked "$instance"
+)
+flock -n "$instance" true
+
+contract_lock "$instance" instance_fd
+contract_lock "$shared" shared_fd
+assert_locked "$instance"
+assert_locked "$shared"
+contract_unlock "$shared_fd"
+flock -n "$shared" true
+assert_locked "$instance"
+contract_unlock "$instance_fd"
+flock -n "$instance" true
+
+for invalid in 0 1 2 02 -1 abc ""; do
+    if (contract_unlock "$invalid"); then die "Accepted descriptor [$invalid]"; fi
+done
+
+mkdir "$fixture/state"
+ln -s "$fixture/state" "$fixture/alias"
+ln -s "$instance" "$fixture/link"
+ln -s "$fixture/absent" "$fixture/dangling"
+mkfifo "$fixture/pipe"
+# Keep the FIFO open for reading so a mistaken append cannot hang the suite.
+exec {reader}<>"$fixture/pipe"
+for path in missing/lock alias/lock link dangling state pipe; do
+    if (contract_lock "$fixture/$path"); then die "Accepted unsafe lock path $path"; fi
+done
+exec {reader}>&-
+[[ ! -e $fixture/missing && ! -e $fixture/state/lock && ! -e $fixture/absent ]] || die 'Created stray lock state'
+
 repo="$fixture/source"
 git init -q -b release "$repo"
 git -C "$repo" remote add origin "$fixture/upstream"

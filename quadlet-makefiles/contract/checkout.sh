@@ -1,10 +1,26 @@
 # shellcheck shell=bash
 
 contract_lock() {
-    local descriptor
+    local _contract_fd _contract_parent
+    _contract_parent=$(dirname -- "$1") || return
+    [[ -d $_contract_parent && ! -L $_contract_parent ]] || return 1
+    [[ ! -L $1 && ( ! -e $1 || -f $1 ) ]] || return 1
+    (( $# == 1 )) || [[ $2 =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 1
+
     # Keep this descriptor open through any child operations the caller runs.
-    exec {descriptor}>>"$1" || return
-    flock -x "$descriptor"
+    exec {_contract_fd}>>"$1" || return
+    if flock -x "$_contract_fd"; then
+        (( $# == 1 )) && return 0
+        printf -v "$2" '%s' "$_contract_fd" && return 0
+    fi
+    exec {_contract_fd}>&-
+    return 1
+}
+
+contract_unlock() {
+    local descriptor=${1-}
+    [[ $descriptor =~ ^([3-9]|[1-9][0-9]+)$ ]] || return 1
+    exec {descriptor}>&-
 }
 
 contract_clear_git_overrides() {
