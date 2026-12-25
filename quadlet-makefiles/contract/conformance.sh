@@ -14,13 +14,18 @@
 #   must produce distinct image IDs.
 # - contract_entry names the entry unit. contract_members lists the remaining
 #   deployment members in order, including units without registered images.
+# - contract_as_name defaults to staging. Set contract_as_entry,
+#   contract_as_members and contract_as_definitions for that named instance,
+#   with definitions parallel to the same contract_image_names array.
 # - contract_host_log is an initialized file where systemctl and journalctl
 #   doubles append the executable name followed by each argument rendered with
 #   Bash %q. The journal double must return immediately when asked to follow.
 # - contract_snapshot prints a stable projection of the checkout, local image
 #   store, deployment state and installed files, including boot and runtime
 #   state. Include path existence and file contents or hashes. Exclude the
-#   host log and conformance artifacts.
+#   host log and conformance artifacts. Include stable per-record lines
+#   containing <sha>/<generation> and the record contents or hash.
+# - Both state hooks receive "" for default, or the instance name.
 # - contract_boot_state prints enabled or disabled for startup at boot.
 # - contract_runtime_state prints a stable projection of the managed units'
 #   runtime state so the same running state compares equal after start or restart.
@@ -29,6 +34,7 @@
 #
 # The observation functions must leave the fixture state unchanged.
 contract_conformance() (
+    local contract_as_name=${contract_as_name:-staging} instance_name=
     local index action unit name headings active stopped output=$contract_fixture/contract-output
     local -a units=("$contract_entry" "${contract_members[@]}") journal_args=()
 
@@ -40,6 +46,7 @@ contract_conformance() (
         _contract_case_failure 'Dry-run install contacted the user manager or journal.'
     [[ ! -e $contract_checkout && ! -L $contract_checkout ]] ||
         _contract_case_failure 'Dry-run install created the application checkout.'
+    _contract_check_as_options
     _contract_expect_rejected rebuild RESTART=1
 
     contract_make install "COMMIT=$contract_sha" || _contract_case_failure 'Pinned install failed.'
@@ -67,7 +74,9 @@ contract_conformance() (
         _contract_case_failure 'Cleanup left the application checkout.'
     _contract_with_offline_remote _contract_exact_install || exit
 
-    _contract_check_members "$output" "${units[@]}"
+    contract_snapshot > "$contract_fixture/contract-before" || exit
+    AS=as _contract_check_members "$output" "${units[@]}"
+    _contract_expect_unchanged_state "Environment AS=as members"
     _contract_check_rebuild
     contract_make help > "$output" || _contract_case_failure 'Help failed.'
     headings=$(sed -nE 's/^[[:space:]]*(Release|Service|Application & Data|Options|Development):?[[:space:]]*$/\1/p' "$output") || exit
@@ -76,7 +85,7 @@ contract_conformance() (
     sed -n '/^[[:space:]]*Release:*[[:space:]]*$/,/^[[:space:]]*Service:*[[:space:]]*$/p' "$output" |
         grep -E '^[[:space:]]+rebuild([[:space:]]|$)' > /dev/null ||
         _contract_case_failure 'Help omitted rebuild under Release.'
-    for name in UNSAFE RESTART; do
+    for name in UNSAFE RESTART AS; do
         sed -n '/^[[:space:]]*Options:*[[:space:]]*$/,/^[[:space:]]*Development:*[[:space:]]*$/p' "$output" |
             grep -E "^[[:space:]]+$name(=|[[:space:]]|$)" > /dev/null ||
             _contract_case_failure "Help omitted $name under Options."
@@ -87,9 +96,9 @@ contract_conformance() (
 
     _contract_check_host_call daemon-reload systemctl --user daemon-reload
     _contract_check_boot_policy enable enabled
-    stopped=$(contract_runtime_state) || exit
+    stopped=$(contract_runtime_state "$instance_name") || exit
     _contract_check_host_call start systemctl --user start "$contract_entry"
-    active=$(contract_runtime_state) || exit
+    active=$(contract_runtime_state "$instance_name") || exit
     [[ $active != "$stopped" ]] || _contract_case_failure 'Start did not change the stopped runtime state.'
     _contract_check_boot_policy disable disabled
     _contract_check_host_call restart systemctl --user restart "$contract_entry"
@@ -97,10 +106,15 @@ contract_conformance() (
     for unit in "${units[@]}"; do journal_args+=(--unit "$unit"); done
     _contract_check_host_call logs journalctl --user --no-pager -n 100 --follow "${journal_args[@]}"
     _contract_check_host_call reset-failed systemctl --user reset-failed "${units[@]}"
-    _contract_check_live_registration
+    _contract_check_live_registration 4
     _contract_check_host_call stop systemctl --user stop "$contract_entry"
     _contract_check_unsafe_options
     _contract_check_restart_options "$active"
+
+    contract_make repo-clean || _contract_case_failure 'Cleanup before named install failed.'
+    _contract_check_host_call start systemctl --user start "$contract_entry"
+    _contract_check_named "$active"
+    _contract_check_host_call stop systemctl --user stop "$contract_entry"
 
     for action in clone clean check-contract image-prune; do
         if LC_ALL=C contract_make "$action" > "$output" 2>&1; then
@@ -112,6 +126,145 @@ contract_conformance() (
     printf 'Public production contract passed for %s.\n' "$contract_entry"
 )
 
+# Keep the existing release history intact while allowing a successful build
+# to append one generation. The snapshot can also contain unrelated state.
+_contract_shared_records() {
+    local generation
+    contract_snapshot > "$contract_fixture/contract-shared" || exit
+    for ((generation=0; generation<=$1; generation++)); do
+        grep -E "$contract_sha/$generation([^0-9]|$)" "$contract_fixture/contract-shared" ||
+            _contract_case_failure "Snapshot omitted or changed shared generation records for $contract_sha/$generation."
+    done
+}
+
+_contract_shared_images() {
+    local generation tag image id
+    for ((generation=0; generation<=$1; generation++)); do
+        tag=$contract_sha
+        if ((generation)); then tag+=-$generation; fi
+        for image in "${contract_image_names[@]}"; do
+            [[ -n $image ]] || continue
+            id=$(contract_stored_image_id "$image:$tag") ||
+                _contract_case_failure "Missing or changed shared images at $image:$tag."
+            printf '%s\n' "$id"
+        done
+    done
+}
+
+_contract_make_instance() {
+    if [[ -z $instance_name ]]; then
+        contract_make "$@"
+        return
+    fi
+
+    local result=0 before action="$* AS=$instance_name"
+    before=$(wc -l < "$contract_host_log") || exit
+    contract_make "$@" "AS=$instance_name" || result=$?
+    _contract_check_sibling "$before" "$action"
+    return "$result"
+}
+
+_contract_check_sibling() {
+    local before=$1 action=$2
+    sha256sum --check --status "$contract_fixture/contract-default" ||
+        _contract_case_failure "$action changed default definitions."
+    [[ $(contract_boot_state '') == "$default_boot" ]] ||
+        _contract_case_failure "$action changed default boot policy."
+    [[ $(contract_runtime_state '') == "$default_runtime" ]] ||
+        _contract_case_failure "$action changed default runtime."
+    if _contract_runtime_calls "$before" | grep -F -w -f "$contract_fixture/contract-default-units" > /dev/null; then
+        _contract_case_failure "$action requested a default runtime change."
+    fi
+    _contract_shared_records "$latest" > "$contract_fixture/contract-current" || exit
+    cmp -s "$contract_fixture/contract-records" "$contract_fixture/contract-current" ||
+        _contract_case_failure "$action changed shared generation records."
+    _contract_shared_images "$latest" > "$contract_fixture/contract-current" || exit
+    cmp -s "$contract_fixture/contract-images" "$contract_fixture/contract-current" ||
+        _contract_case_failure "$action changed shared images."
+}
+
+_contract_check_named() {
+    local default_boot default_runtime latest=6 active stopped unit path
+    default_boot=$(contract_boot_state '') || exit
+    default_runtime=$(contract_runtime_state '') || exit
+    [[ $default_runtime == "$1" ]] || _contract_case_failure 'Default instance is not running.'
+    sha256sum -- "${contract_definitions[@]}" > "$contract_fixture/contract-default" || exit
+    printf '%s\n' "$contract_entry" "${contract_members[@]}" > "$contract_fixture/contract-default-units" || exit
+    _contract_shared_records "$latest" > "$contract_fixture/contract-records" || exit
+    _contract_shared_images "$latest" > "$contract_fixture/contract-images" || exit
+
+    # Bind the same lifecycle assertions to the named fixture for this scope.
+    local instance_name=$contract_as_name contract_entry=$contract_as_entry
+    local -a contract_definitions=("${contract_as_definitions[@]}")
+    local -a units=("$contract_entry" "${contract_as_members[@]}") journal_args=()
+    (( ${#contract_definitions[@]} == ${#contract_image_names[@]} )) ||
+        _contract_case_failure 'Expected contract_as_definitions parallel to contract_image_names.'
+    _contract_with_offline_remote _contract_make_instance install "COMMIT=$contract_sha" GENERATION=0 ||
+        _contract_case_failure "Offline exact install AS=$instance_name failed."
+    [[ ! -e $contract_checkout && ! -L $contract_checkout ]] ||
+        _contract_case_failure "Offline install AS=$instance_name recreated the application checkout."
+    _contract_expect_installed_generation 0
+    [[ $(contract_boot_state "$instance_name") == disabled ]] ||
+        _contract_case_failure "Install AS=$instance_name did not start disabled at boot."
+    _contract_check_members "$output" "${units[@]}"
+    _contract_make_instance -j build install "COMMIT=$contract_sha" REBUILD=1 ||
+        _contract_case_failure "Parallel build and install AS=$instance_name failed."
+    _contract_expect_installed_generation 7
+    _contract_check_boot_policy enable enabled
+    _contract_check_boot_policy disable disabled
+    stopped=$(contract_runtime_state "$instance_name") || exit
+    _contract_check_host_call start systemctl --user start "$contract_entry"
+    active=$(contract_runtime_state "$instance_name") || exit
+    [[ $active != "$stopped" ]] || _contract_case_failure "Start AS=$instance_name did not change runtime state."
+    _contract_check_host_call restart systemctl --user restart "$contract_entry"
+    _contract_check_host_call status systemctl --user status "$contract_entry"
+    for unit in "${units[@]}"; do journal_args+=(--unit "$unit"); done
+    _contract_check_host_call logs journalctl --user --no-pager -n 100 --follow "${journal_args[@]}"
+    _contract_check_host_call reset-failed systemctl --user reset-failed "${units[@]}"
+    _contract_check_live_registration 8
+    _contract_expect_restart "$active" install "COMMIT=$contract_sha" GENERATION=0 UNSAFE=1 RESTART=1
+    _contract_expect_installed_generation 0
+    _contract_expect_restart "$active" rebuild UNSAFE=1 RESTART=1
+    _contract_expect_installed_generation 9
+    _contract_check_host_call stop systemctl --user stop "$contract_entry"
+    [[ $(contract_runtime_state "$instance_name") == "$stopped" ]] ||
+        _contract_case_failure "Stop AS=$instance_name did not restore stopped runtime state."
+    _contract_make_instance rebuild || _contract_case_failure "Rebuild AS=$instance_name failed."
+    _contract_expect_installed_generation 10
+    _contract_make_instance uninstall || _contract_case_failure "Uninstall AS=$instance_name failed."
+    for path in "${contract_definitions[@]}"; do
+        [[ ! -e $path && ! -L $path ]] || _contract_case_failure "Uninstall AS=$instance_name left $path."
+    done
+}
+
+_contract_check_as_options() {
+    local selector="AS=$contract_as_name" option member suffix app=${contract_entry%.*}
+    contract_make -n install "$selector" > "$output" ||
+        _contract_case_failure "Dry-run install $selector failed."
+    _contract_expect_unchanged_state "Dry-run install $selector"
+    cmp -s -- "$contract_host_log" "$contract_fixture/contract-host-before" ||
+        _contract_case_failure "Dry-run install $selector contacted the user manager or journal."
+    AS=as contract_make help > "$output" || _contract_case_failure 'Environment AS=as broke help.'
+    _contract_expect_unchanged_state 'Environment AS=as help'
+
+    for option in '' default Bad a_b -a a--b '$(shell true)' network foo-release-check \
+        aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; do
+        _contract_expect_rejected_option install "AS=$option"
+    done
+    for member in "${contract_members[@]}"; do
+        [[ $member == "$app"-?*.* ]] || continue
+        suffix=${member#"$app"-}
+        suffix=${suffix%.*}
+        _contract_expect_rejected_option install "AS=$suffix"
+        _contract_expect_rejected_option install "AS=foo-$suffix"
+    done
+    for option in repo-clone repo-clean build daemon-reload help test; do
+        _contract_expect_rejected_option "$option" "$selector"
+    done
+    _contract_expect_rejected_option "$selector"
+    _contract_expect_rejected_option repo-clean install "$selector"
+}
+
 _contract_expect_unchanged_state() {
     local action=$1
     contract_snapshot > "$contract_fixture/contract-after" || exit
@@ -122,10 +275,11 @@ _contract_expect_unchanged_state() {
 _contract_expect_rejected() {
     local before output=$contract_fixture/contract-output runtime
     before=$(wc -l < "$contract_host_log") || exit
-    runtime=$(contract_runtime_state) || exit
-    if contract_make "$@" > "$output" 2> "$contract_fixture/contract-error"; then
+    runtime=$(contract_runtime_state "$instance_name") || exit
+    if contract_make "$@" ${instance_name:+"AS=$instance_name"} > "$output" 2> "$contract_fixture/contract-error"; then
         _contract_case_failure "Make accepted a request that should fail: $*."
     fi
+    if [[ -n $instance_name ]]; then _contract_check_sibling "$before" "$* AS=$instance_name"; fi
     _contract_expect_unchanged_runtime "$before" "$runtime" "$* (rejected)"
 }
 
@@ -148,7 +302,7 @@ _contract_check_rebuild() {
     old_ids=$(_contract_registered_ids 0) || exit
 
     before=$(wc -l < "$contract_host_log") || exit
-    runtime=$(contract_runtime_state) || exit
+    runtime=$(contract_runtime_state "$instance_name") || exit
     contract_make rebuild UNSAFE=0 RESTART=0 || _contract_case_failure 'Rebuild failed.'
     _contract_expect_unchanged_runtime "$before" "$runtime" 'Rebuild with RESTART=0'
     [[ $(git -C "$contract_checkout" rev-parse HEAD) == "$contract_sha" ]] ||
@@ -166,7 +320,7 @@ _contract_check_live_registration() {
     _contract_expect_rejected uninstall
     for action in install rebuild; do
         args=("$action")
-        generation=4
+        generation=$1
         if [[ $action == install ]]; then
             args+=("COMMIT=$contract_sha" GENERATION=0)
             generation=0
@@ -175,8 +329,8 @@ _contract_check_live_registration() {
         _contract_expect_rejected "${args[@]}" UNSAFE=0
 
         before=$(wc -l < "$contract_host_log") || exit
-        runtime=$(contract_runtime_state) || exit
-        contract_make "${args[@]}" UNSAFE=1 RESTART=0 ||
+        runtime=$(contract_runtime_state "$instance_name") || exit
+        _contract_make_instance "${args[@]}" UNSAFE=1 RESTART=0 ||
             _contract_case_failure "Live $action with UNSAFE=1 failed."
         _contract_expect_installed_generation "$generation"
         _contract_expect_unchanged_runtime "$before" "$runtime" "Live $action with RESTART=0"
@@ -220,7 +374,7 @@ _contract_expect_restart() {
     local -a registration_calls
     shift
     before=$(wc -l < "$contract_host_log") || exit
-    contract_make "$@" || _contract_case_failure "Make failed with RESTART=1: $*."
+    _contract_make_instance "$@" || _contract_case_failure "Make failed with RESTART=1: $*."
     printf -v expected 'systemctl --user restart %q' "$contract_entry"
     [[ $(_contract_runtime_calls "$before") == "$expected" ]] ||
         _contract_case_failure "Expected one restart of the entry unit: $*."
@@ -229,7 +383,7 @@ _contract_expect_restart() {
     if ((${#registration_calls[@]} < 2)) || [[ ${registration_calls[-1]} != "$expected" ]]; then
         _contract_case_failure "Expected restart after the registration reload: $*."
     fi
-    current=$(contract_runtime_state) || exit
+    current=$(contract_runtime_state "$instance_name") || exit
     [[ $current == "$active" ]] ||
         _contract_case_failure "Expected a running deployment after restart: $*."
 }
@@ -242,7 +396,7 @@ _contract_runtime_calls() {
 
 _contract_expect_unchanged_runtime() {
     local before=$1 runtime=$2 action=$3 current
-    current=$(contract_runtime_state) || exit
+    current=$(contract_runtime_state "$instance_name") || exit
     [[ $current == "$runtime" ]] || _contract_case_failure "$action changed runtime state."
     [[ -z $(_contract_runtime_calls "$before") ]] ||
         _contract_case_failure "$action requested a runtime change."
@@ -271,7 +425,7 @@ _contract_registered_ids() {
 _contract_check_members() {
     local output=$1 unit listed image name
     shift
-    contract_make members > "$output" || _contract_case_failure 'Member inventory failed.'
+    _contract_make_instance members > "$output" || _contract_case_failure 'Member inventory failed.'
     grep -Fxq $'UNIT\tACTIVE\tENABLEMENT\tPODMAN RESOURCE\tREGISTERED IMAGE\tOBSERVED IMAGE ID' "$output" ||
         _contract_case_failure 'Member inventory did not print the expected columns.'
     listed=$(awk -F '\t' 'NF == 6 {print $1}' "$output") || exit
@@ -293,7 +447,7 @@ _contract_check_host_call() {
     printf -v args ' %q' "$@"
     expected=$command$args
     before=$(wc -l < "$contract_host_log") || exit
-    contract_make "$action" || _contract_case_failure "Make target $action failed."
+    _contract_make_instance "$action" || _contract_case_failure "Make target $action failed."
     if [[ $command == journalctl ]]; then
         actual=$(tail -n "+$((before + 1))" "$contract_host_log" | grep -E "^$command( |$)") || :
     else
@@ -309,11 +463,11 @@ _contract_check_host_call() {
 
 _contract_check_boot_policy() {
     local action=$1 expected=$2 runtime before attempt boot
-    runtime=$(contract_runtime_state) || exit
+    runtime=$(contract_runtime_state "$instance_name") || exit
     for attempt in 1 2; do
         before=$(wc -l < "$contract_host_log") || exit
-        contract_make "$action" || _contract_case_failure "Make target $action failed on attempt $attempt."
-        boot=$(contract_boot_state) || exit
+        _contract_make_instance "$action" || _contract_case_failure "Make target $action failed on attempt $attempt."
+        boot=$(contract_boot_state "$instance_name") || exit
         [[ $boot == "$expected" ]] ||
             _contract_case_failure "$action did not leave boot policy $expected on attempt $attempt."
         _contract_expect_unchanged_runtime "$before" "$runtime" "$action on attempt $attempt"
@@ -363,6 +517,14 @@ _contract_expect_installed_generation() {
         grep -Fxq -- "Image=$image" "${contract_definitions[index]}" ||
             _contract_case_failure "Expected registration from $image."
     done
+    if [[ -n $instance_name ]]; then
+        _contract_registered_ids "$generation" > /dev/null || exit
+        if ((generation > latest)); then
+            latest=$generation
+            _contract_shared_records "$latest" > "$contract_fixture/contract-records" || exit
+            _contract_shared_images "$latest" > "$contract_fixture/contract-images" || exit
+        fi
+    fi
 }
 
 _contract_case_failure() {
