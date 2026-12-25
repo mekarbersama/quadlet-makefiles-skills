@@ -150,7 +150,7 @@ _contract_native_boot() (
     fi
 )
 
-# The caller owns the deployment mutation lock for mutating actions and
+# The caller owns the instance lock for mutating actions and
 # verifies ownership of the installed definition before changing boot policy.
 contract_systemd() {
     local action=$1 entry=$2 boot_mechanism=$3 definition=$4 unit
@@ -179,55 +179,59 @@ contract_systemd() {
 # Resolve user unit paths locally, including generators, without querying the
 # manager. Offline fixtures substitute a user directory and staged system tree.
 contract_systemd_dropins() {
-    local unit=$1 type=${1##*.} stem=${1%.*} system=${CONTRACT_SYSTEMD_SYSTEM_ROOT:-}
-    local root scope dir file name
-    local -a roots=() scopes=("$unit.d") dirs=()
-    local -A selected=()
-    local -n _systemd_result=$2
-    _systemd_result=()
+    # Isolate discovery locals from any caller-supplied array name.
+    mapfile -d '' -t "$2" < <(_contract_systemd_list_dropins "$1") || return
+    wait "$!"
+}
 
-    if [[ -n $system ]]; then
-        roots=("${CONTRACT_SYSTEMD_USER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
-            "$system"/{etc/xdg,etc,run,usr/local/share,usr/share,usr/local/lib,usr/lib}/systemd/user)
+_contract_systemd_list_dropins() {
+    local _cs_unit=$1 _cs_type=${1##*.} _cs_stem=${1%.*} _cs_system=${CONTRACT_SYSTEMD_SYSTEM_ROOT:-}
+    local _cs_root _cs_scope _cs_dir _cs_file _cs_name
+    local -a _cs_roots=() _cs_scopes=("$_cs_unit.d") _cs_dirs=()
+    local -A _cs_selected=()
+
+    if [[ -n $_cs_system ]]; then
+        _cs_roots=("${CONTRACT_SYSTEMD_USER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
+            "$_cs_system"/{etc/xdg,etc,run,usr/local/share,usr/share,usr/local/lib,usr/lib}/systemd/user)
     else
-        local lookup
-        lookup=$(systemd-analyze --user unit-paths) || return
-        while IFS= read -r root; do
-            if [[ -n ${CONTRACT_SYSTEMD_USER_CONFIG_DIR:-} && $root == "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" ]]; then
-                root=$CONTRACT_SYSTEMD_USER_CONFIG_DIR
+        local _cs_lookup
+        _cs_lookup=$(systemd-analyze --user unit-paths) || return
+        while IFS= read -r _cs_root; do
+            if [[ -n ${CONTRACT_SYSTEMD_USER_CONFIG_DIR:-} && $_cs_root == "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" ]]; then
+                _cs_root=$CONTRACT_SYSTEMD_USER_CONFIG_DIR
             fi
-            roots+=("$root")
-        done <<< "$lookup"
+            _cs_roots+=("$_cs_root")
+        done <<< "$_cs_lookup"
     fi
 
-    while [[ $stem == *-* ]]; do
-        stem=${stem%-*}
-        scopes+=("$stem-.$type.d")
+    while [[ $_cs_stem == *-* ]]; do
+        _cs_stem=${_cs_stem%-*}
+        _cs_scopes+=("$_cs_stem-.$_cs_type.d")
     done
     # Specificity breaks ties within each root. Type-wide defaults come last.
-    for root in "${roots[@]}"; do
-        for scope in "${scopes[@]}"; do dirs+=("$root/$scope"); done
+    for _cs_root in "${_cs_roots[@]}"; do
+        for _cs_scope in "${_cs_scopes[@]}"; do _cs_dirs+=("$_cs_root/$_cs_scope"); done
     done
-    for root in "${roots[@]}"; do dirs+=("$root/$type.d"); done
+    for _cs_root in "${_cs_roots[@]}"; do _cs_dirs+=("$_cs_root/$_cs_type.d"); done
 
-    for dir in "${dirs[@]}"; do
-        [[ -d $dir ]] || continue
-        if [[ ! -r $dir || ! -x $dir ]]; then
-            printf 'Cannot search systemd drop-ins at %s.\n' "$dir" >&2
+    for _cs_dir in "${_cs_dirs[@]}"; do
+        [[ -d $_cs_dir ]] || continue
+        if [[ ! -r $_cs_dir || ! -x $_cs_dir ]]; then
+            printf 'Cannot search systemd drop-ins at %s.\n' "$_cs_dir" >&2
             return 1
         fi
-        while IFS= read -r -d '' file; do
-            name=${file##*/}
-            [[ ${selected[$name]+seen} ]] || selected[$name]=$file
-        done < <(find -L "$dir" -maxdepth 1 ! -name '.*' -name '*.conf' \( -type f -o -samefile /dev/null \) -print0)
+        while IFS= read -r -d '' _cs_file; do
+            _cs_name=${_cs_file##*/}
+            [[ ${_cs_selected[$_cs_name]+seen} ]] || _cs_selected[$_cs_name]=$_cs_file
+        done < <(find -L "$_cs_dir" -maxdepth 1 ! -name '.*' -name '*.conf' \( -type f -o -samefile /dev/null \) -print0)
         wait "$!" || return
     done
-    (( ${#selected[@]} )) || return 0
-    while IFS= read -r -d '' name; do
+    (( ${#_cs_selected[@]} )) || return 0
+    while IFS= read -r -d '' _cs_name; do
         # A mask shadows lower-priority files without providing directives.
-        [[ ${selected[$name]} -ef /dev/null ]] && continue
-        _systemd_result+=("${selected[$name]}")
-    done < <(printf '%s\0' "${!selected[@]}" | LC_ALL=C sort -z)
+        [[ ${_cs_selected[$_cs_name]} -ef /dev/null ]] && continue
+        printf '%s\0' "${_cs_selected[$_cs_name]}"
+    done < <(printf '%s\0' "${!_cs_selected[@]}" | LC_ALL=C sort -z)
     wait "$!" || return
 }
 
@@ -237,7 +241,8 @@ contract_systemd_reject_prefix_values() {
     shift 2
     contract_systemd_dropins "$unit" dropins || return
     (( ${#dropins[@]} )) || return 0
-    awk -v section="$section" -v keys="$*" '
+    local IFS=" "
+    LC_ALL=C awk -v section="$section" -v keys="$*" '
         BEGIN {
             n = split(keys, list)
             for (i = 1; i <= n; i++) wanted[list[i]] = 1
@@ -263,7 +268,7 @@ contract_systemd_reject_prefix_values() {
         }
         END {
             for (key in origins) if (origins[key]) {
-                printf "Inherited [%s] %s from prefix drop-ins\n%s", section, key, origins[key]
+                printf "Inherited [%s] %s from prefix drop-ins.\n%s", section, key, origins[key]
                 failed = 1
             }
             exit failed
