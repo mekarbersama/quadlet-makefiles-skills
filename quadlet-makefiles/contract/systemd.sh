@@ -241,11 +241,12 @@ contract_systemd_reject_prefix_values() {
     shift 2
     contract_systemd_dropins "$unit" dropins || return
     (( ${#dropins[@]} )) || return 0
-    local IFS=" "
-    LC_ALL=C awk -v section="$section" -v keys="$*" '
+    LC_ALL=C awk -v section="$section" -v n="$#" -- '
         BEGIN {
-            n = split(keys, list)
-            for (i = 1; i <= n; i++) wanted[list[i]] = 1
+            for (i = 1; i <= n; i++) {
+                wanted[ARGV[i]] = 1
+                delete ARGV[i]
+            }
         }
         FNR == 1 { active = 0; pending = "" }
         /^[[:space:]]*[#;]/ { next }
@@ -273,7 +274,7 @@ contract_systemd_reject_prefix_values() {
             }
             exit failed
         }
-    ' "${dropins[@]}" >&2
+    ' "$@" "${dropins[@]}" >&2
 }
 
 contract_systemd_check_pending_jobs() {

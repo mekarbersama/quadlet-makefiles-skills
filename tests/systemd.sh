@@ -255,6 +255,8 @@ grep -F "$user/$shared/20.conf" "$fixture/error"
 printf 'EnvironmentFile= \nEnvironmentFile=/exact.env\n' >> "$user/$exact/40.conf"
 contract_systemd_reject_prefix_values parcel-stage-web.service Service EnvironmentFile ExecStart
 printf '[Install]\nAlso=parcel.service\nWantedBy=default.target\n' >> "$user/$shared/20.conf"
+contract_systemd_reject_prefix_values parcel-stage-web.service Install "WantedBy Also"
+contract_systemd_reject_prefix_values parcel-stage-web.service Install ''
 if contract_systemd_reject_prefix_values parcel-stage-web.service Install 2>"$fixture/error"; then
     die 'Accepted inherited install policy'
 fi

@@ -245,7 +245,7 @@ _contract_quadlet_effective() (
         $1 ~ /^\[Network\](NetworkName|Driver)$/ ||
         $1 ~ /^\[Volume\]VolumeName$/ ||
         $1 ~ /^\[Unit\]Description$/ ||
-        $1 ~ /^\[Service\](Restart|RestartSec|Type|RemainAfterExit|TimeoutStartSec|TimeoutStopSec|WorkingDirectory|RootDirectory|User|Group|MemoryMax|MemoryHigh|MemoryLow|MemoryMin|TasksMax|CPUWeight|IOWeight|UMask|Nice|OOMScoreAdjust)$/ {
+        $1 ~ /^\[Service\](Restart|RestartSec|KillMode|Type|RemainAfterExit|TimeoutStartSec|TimeoutStopSec|WorkingDirectory|RootDirectory|User|Group|MemoryMax|MemoryHigh|MemoryLow|MemoryMin|TasksMax|CPUWeight|IOWeight|UMask|Nice|OOMScoreAdjust)$/ {
             scalar[$1] = $0
             next
         }

@@ -393,6 +393,7 @@ EnvironmentFile=prefix
 PublishPort=8080:80
 [Service]
 Restart=no
+KillMode=process
 [Install]
 WantedBy=default.target
 UNIT
@@ -404,6 +405,7 @@ EnvironmentFile="one \
 EnvironmentFile=three
 [Service]
 Restart=always
+KillMode=mixed
 UNIT
 dropin "$global" <<'UNIT'
 [Container]

@@ -203,8 +203,8 @@ _contract_check_named() {
     _contract_check_members "$output" "${units[@]}"
     _contract_make_instance -j build install "COMMIT=$contract_sha" REBUILD=1 ||
         _contract_case_failure "Parallel build and install AS=$instance_name failed."
-    _contract_expect_installed_generation 7
     latest=7
+    _contract_expect_installed_generation "$latest"
     _contract_record_shared_baseline "$latest"
     _contract_check_boot_policy enable enabled
     _contract_check_boot_policy disable disabled
@@ -213,21 +213,23 @@ _contract_check_named() {
     active=$(contract_runtime_state "$instance_name") || exit
     [[ $active != "$stopped" ]] || _contract_case_failure "Start AS=$instance_name did not change runtime state."
     _contract_check_service_actions
-    _contract_check_live_registration 8
-    latest=8
+    # Live actions still check sibling state against the previous baseline.
+    local next_generation=8
+    _contract_check_live_registration "$next_generation"
+    latest=$next_generation
     _contract_record_shared_baseline "$latest"
     _contract_expect_restart "$active" install "COMMIT=$contract_sha" GENERATION=0 UNSAFE=1 RESTART=1
     _contract_expect_installed_generation 0
     _contract_expect_restart "$active" rebuild UNSAFE=1 RESTART=1
-    _contract_expect_installed_generation 9
     latest=9
+    _contract_expect_installed_generation "$latest"
     _contract_record_shared_baseline "$latest"
     _contract_check_host_call stop systemctl --user stop "${units[0]}"
     [[ $(contract_runtime_state "$instance_name") == "$stopped" ]] ||
         _contract_case_failure "Stop AS=$instance_name did not restore stopped runtime state."
     _contract_make_instance rebuild || _contract_case_failure "Rebuild AS=$instance_name failed."
-    _contract_expect_installed_generation 10
     latest=10
+    _contract_expect_installed_generation "$latest"
     _contract_record_shared_baseline "$latest"
     _contract_make_instance uninstall || _contract_case_failure "Uninstall AS=$instance_name failed."
     for path in "${active_definitions[@]}"; do
