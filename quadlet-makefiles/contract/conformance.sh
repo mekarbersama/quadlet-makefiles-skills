@@ -39,14 +39,7 @@ contract_conformance() (
     local -a units=("$contract_entry" "${contract_members[@]}")
     local -a active_definitions=("${contract_definitions[@]}")
 
-    cp -- "$contract_host_log" "$contract_fixture/contract-host-before" || exit
-    contract_snapshot > "$contract_fixture/contract-before" || exit
-    contract_make -n install > "$output" || _contract_case_failure 'Dry-run install failed.'
-    _contract_expect_unchanged_state 'Dry-run install'
-    cmp -s -- "$contract_host_log" "$contract_fixture/contract-host-before" ||
-        _contract_case_failure 'Dry-run install contacted the user manager or journal.'
-    [[ ! -e $contract_checkout && ! -L $contract_checkout ]] ||
-        _contract_case_failure 'Dry-run install created the application checkout.'
+    _contract_check_dry_run_install
     _contract_check_as_options
     _contract_expect_rejected rebuild RESTART=1
 
@@ -180,6 +173,11 @@ _contract_check_sibling() {
         _contract_case_failure "$action changed shared images."
 }
 
+_contract_record_shared_baseline() {
+    _contract_shared_records "$1" > "$contract_fixture/contract-records" || exit
+    _contract_shared_images "$1" > "$contract_fixture/contract-images" || exit
+}
+
 _contract_check_named() {
     local default_boot default_runtime latest=6 active stopped path
     default_boot=$(contract_boot_state '') || exit
@@ -187,8 +185,7 @@ _contract_check_named() {
     [[ $default_runtime == "$1" ]] || _contract_case_failure 'Default instance is not running.'
     sha256sum -- "${contract_definitions[@]}" > "$contract_fixture/contract-default" || exit
     printf '%s\n' "$contract_entry" "${contract_members[@]}" > "$contract_fixture/contract-default-units" || exit
-    _contract_shared_records "$latest" > "$contract_fixture/contract-records" || exit
-    _contract_shared_images "$latest" > "$contract_fixture/contract-images" || exit
+    _contract_record_shared_baseline "$latest"
 
     # Bind the same lifecycle assertions to the named fixture for this scope.
     local instance_name=$contract_as_name
@@ -207,6 +204,8 @@ _contract_check_named() {
     _contract_make_instance -j build install "COMMIT=$contract_sha" REBUILD=1 ||
         _contract_case_failure "Parallel build and install AS=$instance_name failed."
     _contract_expect_installed_generation 7
+    latest=7
+    _contract_record_shared_baseline "$latest"
     _contract_check_boot_policy enable enabled
     _contract_check_boot_policy disable disabled
     stopped=$(contract_runtime_state "$instance_name") || exit
@@ -215,28 +214,44 @@ _contract_check_named() {
     [[ $active != "$stopped" ]] || _contract_case_failure "Start AS=$instance_name did not change runtime state."
     _contract_check_service_actions
     _contract_check_live_registration 8
+    latest=8
+    _contract_record_shared_baseline "$latest"
     _contract_expect_restart "$active" install "COMMIT=$contract_sha" GENERATION=0 UNSAFE=1 RESTART=1
     _contract_expect_installed_generation 0
     _contract_expect_restart "$active" rebuild UNSAFE=1 RESTART=1
     _contract_expect_installed_generation 9
+    latest=9
+    _contract_record_shared_baseline "$latest"
     _contract_check_host_call stop systemctl --user stop "${units[0]}"
     [[ $(contract_runtime_state "$instance_name") == "$stopped" ]] ||
         _contract_case_failure "Stop AS=$instance_name did not restore stopped runtime state."
     _contract_make_instance rebuild || _contract_case_failure "Rebuild AS=$instance_name failed."
     _contract_expect_installed_generation 10
+    latest=10
+    _contract_record_shared_baseline "$latest"
     _contract_make_instance uninstall || _contract_case_failure "Uninstall AS=$instance_name failed."
     for path in "${active_definitions[@]}"; do
         [[ ! -e $path && ! -L $path ]] || _contract_case_failure "Uninstall AS=$instance_name left $path."
     done
 }
 
+_contract_check_dry_run_install() {
+    local action="Dry-run install${1:+ $1}"
+    cp -- "$contract_host_log" "$contract_fixture/contract-host-before" || exit
+    contract_snapshot > "$contract_fixture/contract-before" || exit
+    contract_make -n install "$@" > "$contract_fixture/contract-output" ||
+        _contract_case_failure "$action failed."
+    _contract_expect_unchanged_state "$action"
+    cmp -s -- "$contract_host_log" "$contract_fixture/contract-host-before" ||
+        _contract_case_failure "$action contacted the user manager or journal."
+    [[ ! -e $contract_checkout && ! -L $contract_checkout ]] ||
+        _contract_case_failure "$action created the application checkout."
+}
+
 _contract_check_as_options() {
     local selector="AS=$contract_as_name" option member suffix app=${contract_entry%.*}
-    contract_make -n install "$selector" > "$output" ||
-        _contract_case_failure "Dry-run install $selector failed."
-    _contract_expect_unchanged_state "Dry-run install $selector"
-    cmp -s -- "$contract_host_log" "$contract_fixture/contract-host-before" ||
-        _contract_case_failure "Dry-run install $selector contacted the user manager or journal."
+    _contract_check_dry_run_install "$selector"
+    contract_snapshot > "$contract_fixture/contract-before" || exit
     AS=as contract_make help > "$output" || _contract_case_failure 'Environment AS=as broke help.'
     _contract_expect_unchanged_state 'Environment AS=as help'
 
@@ -522,11 +537,6 @@ _contract_expect_installed_generation() {
     done
     if [[ -n $instance_name ]]; then
         _contract_registered_ids "$generation" > /dev/null || exit
-        if ((generation > latest)); then
-            latest=$generation
-            _contract_shared_records "$latest" > "$contract_fixture/contract-records" || exit
-            _contract_shared_images "$latest" > "$contract_fixture/contract-images" || exit
-        fi
     fi
 }
 

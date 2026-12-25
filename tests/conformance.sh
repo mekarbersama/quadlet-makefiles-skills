@@ -25,6 +25,9 @@ ifneq ($(fixture_fault),env-as)
 unexport AS
 endif
 ifeq ($(origin AS),command line)
+ifeq ($(value AS),)
+$(error Omit AS to select the default deployment instance)
+endif
 ifeq ($(fixture_fault),named-dry-run)
 side_effect := $(shell touch "$$fixture_host/dry-run-mutated")
 endif
@@ -327,6 +330,10 @@ setup_fixture() {
 }
 
 setup_fixture good
+if make -n -C "$project" install AS= > /dev/null 2>&1; then
+    printf "Make accepted empty AS= during a dry run.\n" >&2
+    exit 1
+fi
 contract_conformance
 cat > "$sandbox/expected-make.calls" <<EXPECTED
 -n install
