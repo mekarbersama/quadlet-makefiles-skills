@@ -218,6 +218,16 @@ contract_systemd_dropins parcel-stage-web.service files
 expected=("$vendor/$exact/10.conf" "$user/$shared/20.conf" "$user/$prefix/30.conf"
     "$user/$exact/40.conf" "$user/service.d/50.conf")
 [[ ${files[*]} == "${expected[*]}" ]] || die "Unexpected drop-ins: ${files[*]}"
+check_dropin_output() {
+    local -a "$1"
+    local -n output=$1
+    output=(stale)
+    contract_systemd_dropins parcel-stage-web.service "$1"
+    [[ ${output[*]} == "${expected[*]}" ]] || die "Unexpected drop-ins for $1: ${output[*]}"
+}
+for array in dirs selected roots unit file _systemd_result _cs_dirs; do
+    check_dropin_output "$array"
+done
 for type in target timer service; do
     mkdir -p "$user/parcel-.$type.d"
     touch "$user/parcel-.$type.d/01.conf"
@@ -238,12 +248,18 @@ ExecStart=/shared
 CONF
 printf '[Service]\nExecStart=\nExecStart=/exact\n' > "$user/$exact/40.conf"
 printf '[Service]\nEnvironmentFile=/global\n' > "$user/service.d/50.conf"
-if contract_systemd_reject_prefix_values parcel-stage-web.service Service EnvironmentFile ExecStart 2>"$fixture/error"; then
+if IFS=, contract_systemd_reject_prefix_values parcel-stage-web.service Service EnvironmentFile ExecStart 2>"$fixture/error"; then
     die 'Accepted shared environment'
 fi
 grep -F "$user/$shared/20.conf" "$fixture/error"
 printf 'EnvironmentFile= \nEnvironmentFile=/exact.env\n' >> "$user/$exact/40.conf"
 contract_systemd_reject_prefix_values parcel-stage-web.service Service EnvironmentFile ExecStart
+printf '[Install]\nAlso=parcel.service\nWantedBy=default.target\n' >> "$user/$shared/20.conf"
+if contract_systemd_reject_prefix_values parcel-stage-web.service Install 2>"$fixture/error"; then
+    die 'Accepted inherited install policy'
+fi
+grep -Fx 'Inherited [Install] Also from prefix drop-ins.' "$fixture/error"
+grep -Fx 'Inherited [Install] WantedBy from prefix drop-ins.' "$fixture/error"
 (
     sort() { return 1; }
     if contract_systemd_reject_prefix_values parcel-stage-web.service Service ExecStart; then
