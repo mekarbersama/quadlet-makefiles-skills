@@ -131,6 +131,17 @@ _contract_quadlet_dropins() {
     fi
 }
 
+# Resolve directly from disk, isolating the search's glob settings.
+contract_quadlet_dropins() {
+    local -n _cq_output=$2
+    mapfile -d '' -t _cq_output < <(
+        local -a _cq_files
+        _contract_quadlet_dropins "$1" _cq_files || exit $?
+        if (( ${#_cq_files[@]} )); then printf '%s\0' "${_cq_files[@]}"; fi
+    )
+    wait "$!"
+}
+
 _contract_quadlet_read_files() (
     set -o pipefail
     local input
@@ -141,7 +152,18 @@ _contract_quadlet_read_files() (
         fi
     done
     LC_ALL=C awk '
-        FNR == 1 { section = pending = "" }
+        BEGIN { unit = ARGV[1]; sub(/^.*\//, "", unit) }
+        FNR == 1 {
+            section = pending = ""
+            dir = FILENAME
+            sub(/\/[^/]*$/, "", dir)
+            sub(/^.*\//, "", dir)
+            scope = FILENAME == ARGV[1] ? "definition" : (dir == unit ".d" ? "exact" : "broader")
+            # Keep records line-oriented even for unusual paths.
+            path = FILENAME
+            gsub(/%/, "%25", path); gsub(/\t/, "%09", path); gsub(/\n/, "%0A", path)
+            origin = scope "\t" path "\t"
+        }
         {
             sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, "")
             if (/^[#;]/ || $0 == "") next
@@ -157,7 +179,7 @@ _contract_quadlet_read_files() (
                 # An explicitly empty Entrypoint can clear the image entrypoint.
                 if (name != "[Container]Entrypoint") next
             }
-            records[name] = records[name] name "\t" $0 "\n"
+            records[name] = records[name] name "\t" origin $0 "\n"
         }
         END { for (name in records) printf "%s", records[name] }
     ' "$@" | LC_ALL=C sort -s -t $'\t' -k1,1
@@ -180,12 +202,18 @@ contract_quadlet_resolve() {
 
 # Return all surviving assignments in merge order, including duplicate scalars
 # so the consumer can impose stricter validation than the Quadlet generator.
-# Pass base as the fifth argument to read the definition on its own.
+# Use base for the definition alone, or exact/broader to filter after resets.
 contract_quadlet_values() {
     local _cq_definition=$1 _cq_key=$3 _cq_prefix="[$2]$3"$'\t' _cq_line _cq_value _cq_values
+    local _cq_scope=${5:-}
     local -n _cq_result=$4
+    case $_cq_scope in
+        base|exact|broader|'') ;;
+        *) printf 'Unknown Quadlet scope %s.\n' "$_cq_scope" >&2; return 1 ;;
+    esac
     _cq_result=()
-    if [[ ${5:-} == base ]]; then
+    if [[ $_cq_scope == base ]]; then
+        _cq_scope=definition
         _cq_values=$(_contract_quadlet_read_files "$_cq_definition") || return
     else
         if [[ ! ${_contract_quadlet_settings[$_cq_definition]+loaded} ]]; then
@@ -193,9 +221,10 @@ contract_quadlet_values() {
         fi
         _cq_values=${_contract_quadlet_settings[$_cq_definition]}
     fi
+    if [[ -n $_cq_scope ]]; then _cq_prefix+=$_cq_scope$'\t'; fi
     while IFS= read -r _cq_line; do
         [[ $_cq_line == "$_cq_prefix"* ]] || continue
-        _cq_value=${_cq_line#"$_cq_prefix"}
+        _cq_value=${_cq_line#*$'\t'*$'\t'*$'\t'}
         if [[ $_cq_key != Environment && $_cq_value == \"*\" ]]; then
             _cq_value=${_cq_value:1:-1}
         fi
@@ -207,7 +236,9 @@ contract_quadlet_values() {
 # surviving assignment for ordered directives and for unfamiliar keys.
 _contract_quadlet_effective() (
     set -o pipefail
-    LC_ALL=C awk -F '\t' '
+    LC_ALL=C awk -F '\t' -v compare="${1:-}" '
+        # Reload equivalence ignores scope and path, retaining tabs in values.
+        compare == "compare" { sub(/\t[^\t]*\t[^\t]*\t/, "\t") }
         $1 ~ /^\[Container\](Image|Pull|Pod|ContainerName|Entrypoint|Exec|LogDriver|Notify|HealthCmd|HealthInterval|HealthRetries|HealthStartPeriod|HealthTimeout|StopSignal|StopTimeout|UserNS)$/ ||
         $1 ~ /^\[(Artifact|Build|Container|Image|Kube|Network|Pod|Volume)\]ServiceName$/ ||
         $1 ~ /^\[Pod\](PodName|ExitPolicy|UserNS)$/ ||
@@ -232,8 +263,8 @@ contract_quadlet_refresh() {
         snapshot=$(_contract_quadlet_read "$definition") || return
         refreshed[$definition]=$snapshot
         [[ $snapshot != "${_contract_quadlet_settings[$definition]}" ]] || continue
-        before=$(_contract_quadlet_effective <<< "${_contract_quadlet_settings[$definition]}") || return
-        after=$(_contract_quadlet_effective <<< "$snapshot") || return
+        before=$(_contract_quadlet_effective compare <<< "${_contract_quadlet_settings[$definition]}") || return
+        after=$(_contract_quadlet_effective compare <<< "$snapshot") || return
         if [[ $before != "$after" ]]; then
             printf 'Effective Quadlet settings changed during reload for %s. Review the settings and retry.\n' "$definition" >&2
             return 1
@@ -265,4 +296,25 @@ contract_quadlet_reject_values() {
             return 1
         fi
     done
+}
+
+contract_quadlet_reject_broader_values() {
+    local definition=$1 section=$2 key records line path status=0
+    shift 2
+    if [[ ! ${_contract_quadlet_settings[$definition]+loaded} ]]; then
+        contract_quadlet_resolve "$definition" || return
+    fi
+    records=$(_contract_quadlet_effective <<< "${_contract_quadlet_settings[$definition]}") || return
+    while IFS= read -r line; do
+        for key; do
+            [[ $line == "[$section]$key"$'\tbroader\t'* ]] || continue
+            path=${line#*$'\tbroader\t'}
+            path=${path%%$'\t'*}
+            path=${path//%0A/$'\n'}
+            path=${path//%09/$'\t'}
+            printf 'Unsupported inherited %s in %s.\n' "$key" "${path//%25/%}" >&2
+            status=1
+        done
+    done <<< "$records"
+    return "$status"
 }

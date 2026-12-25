@@ -4,8 +4,8 @@ Release registration and data operations require stopped deployment members by d
 Offer `UNSAFE=1` on `install`, `rebuild`, mutating data targets (`db-restore`,
 `db-clean`, `storage-restore`, `storage-clean`), and read-only export targets
 (`db-export`, `storage-export`) for operators who accept live execution; live exports
-emit a factual stderr warning when workloads are active. Keep the deployment mutation
-lock, pending job checks, ownership and integrity checks, and destructive clean
+emit a factual stderr warning when workloads are active. Keep the **instance lock**,
+member-scoped pending job checks, ownership and integrity checks, and destructive clean
 confirmations. Uninstall always requires a stopped deployment.
 
 Live registration lets operators prepare the release and run a manual migration before

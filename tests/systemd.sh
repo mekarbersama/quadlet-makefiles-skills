@@ -29,6 +29,11 @@ systemctl() {
     [[ $1 == --user ]] || return 64
     shift
     case "$1" in
+        list-jobs)
+            [[ "$*" == "list-jobs --no-legend --no-pager" ]] || return 64
+            cat "$fixture/jobs"
+            return "${jobs_status:-0}"
+            ;;
         daemon-reload)
             [[ $# == 1 ]] || return 64
             if [[ -f $fixture/fail-reload ]]; then
@@ -196,4 +201,59 @@ done
 : > "$fixture/systemctl"
 run daemon-reload
 [[ $(< "$fixture/systemctl") == '--user daemon-reload' ]]
+
+CONTRACT_SYSTEMD_USER_CONFIG_DIR=$fixture/native
+CONTRACT_SYSTEMD_SYSTEM_ROOT=$fixture/system
+user=$CONTRACT_SYSTEMD_USER_CONFIG_DIR
+vendor=$CONTRACT_SYSTEMD_SYSTEM_ROOT/usr/lib/systemd/user
+exact=parcel-stage-web.service.d
+prefix=parcel-stage-.service.d
+shared=parcel-.service.d
+mkdir -p "$user"/{"$exact","$prefix","$shared",service.d} "$vendor/$exact"
+touch "$user/$exact"/{.hidden,40}.conf "$user/$prefix"/{30,40}.conf \
+    "$user/$shared"/{20,30}.conf "$vendor/$exact"/{10,20}.conf "$user/service.d"/{10,50}.conf
+touch "$vendor/$exact/60.conf"
+ln -s /dev/null "$user/$prefix/60.conf"
+contract_systemd_dropins parcel-stage-web.service files
+expected=("$vendor/$exact/10.conf" "$user/$shared/20.conf" "$user/$prefix/30.conf"
+    "$user/$exact/40.conf" "$user/service.d/50.conf")
+[[ ${files[*]} == "${expected[*]}" ]] || die "Unexpected drop-ins: ${files[*]}"
+for type in target timer service; do
+    mkdir -p "$user/parcel-.$type.d"
+    touch "$user/parcel-.$type.d/01.conf"
+    contract_systemd_dropins "parcel-stage.$type" files
+    [[ ${files[0]} == "$user/parcel-.$type.d/01.conf" ]]
+done
+
+cat > "$user/$shared/20.conf" <<'CONF'
+[Unit]
+ExecStart=irrelevant
+[Service]
+# EnvironmentFile=ignored
+; ExecStart=ignored
+EnvironmentFile = \
+    # skip this comment
+    /shared.env
+ExecStart=/shared
+CONF
+printf '[Service]\nExecStart=\nExecStart=/exact\n' > "$user/$exact/40.conf"
+printf '[Service]\nEnvironmentFile=/global\n' > "$user/service.d/50.conf"
+if contract_systemd_reject_prefix_values parcel-stage-web.service Service EnvironmentFile ExecStart 2>"$fixture/error"; then
+    die 'Accepted shared environment'
+fi
+grep -F "$user/$shared/20.conf" "$fixture/error"
+printf 'EnvironmentFile= \nEnvironmentFile=/exact.env\n' >> "$user/$exact/40.conf"
+contract_systemd_reject_prefix_values parcel-stage-web.service Service EnvironmentFile ExecStart
+
+printf '%s\n' '  4 parcel.target start waiting' '5 parcel-stage-canary.service stop running' > "$fixture/jobs"
+members=(parcel-stage.target parcel-stage.service)
+contract_systemd_check_pending_jobs "${members[@]}"
+printf '%s\n' '  6 parcel-stage.service start waiting' '7 parcel-stage.target stop running' >> "$fixture/jobs"
+if contract_systemd_check_pending_jobs "${members[@]}" 2>"$fixture/error"; then die 'Missed member jobs'; fi
+grep -F '6 parcel-stage.service start waiting' "$fixture/error"
+grep -F '7 parcel-stage.target stop running' "$fixture/error"
+if grep -Eq 'canary|parcel\.target' "$fixture/error"; then die 'Reported sibling jobs'; fi
+status=0
+jobs_status=42 contract_systemd_check_pending_jobs "${members[@]}" || status=$?
+[[ $status == 42 ]]
 echo 'Shared systemd tests passed.'

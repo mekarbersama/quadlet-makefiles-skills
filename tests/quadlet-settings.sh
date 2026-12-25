@@ -168,6 +168,20 @@ contract_quadlet_resolve "$linked_definition"
 contract_quadlet_values "$linked_definition" Container Trace values
 [[ "${values[*]}" == 'linked-definition extension local-specific config-same local-type' ]] ||
     die "Wrong drop-in precedence for a linked definition: ${values[*]}"
+hidden=$config/container.d/.hidden.conf
+touch "$hidden"
+(
+    set -f
+    shopt -s failglob
+    shopt -u dotglob nullglob
+    contract_quadlet_dropins "$linked_definition" dropins
+    expected=("$hidden" "$config/container.d/05-extension.conf" "$generic/$linked_unit.d/10-local.conf"
+        "$config/$linked_unit.d/20-same.conf" "$generic/container.d/30-local-only.conf")
+    [[ "${dropins[*]}" == "${expected[*]}" ]] || die "Wrong surviving paths: ${dropins[*]}"
+    [[ $- == *f* ]] && shopt -q failglob || die "Changed caller glob options."
+    if shopt -q dotglob || shopt -q nullglob; then die "Enabled caller glob options."; fi
+)
+rm -- "$hidden"
 rm -- "$runtime/container.d/10-local.conf"
 
 dropin "$definition" <<'UNIT'
@@ -244,6 +258,19 @@ systemctl --user daemon-reload
 contract_quadlet_refresh
 contract_quadlet_values "$definition" Service Restart values
 [[ "${values[*]}" == 'on-failure always' ]] || die 'Successful reload check did not refresh the validation snapshot.'
+
+# Identical settings can migrate from an exact file to a broader scope.
+inherited=$config/parcel-web-.container.d/95-restart.conf
+contract_quadlet_reject_broader_values "$definition" Service Restart
+mv -- "$restart_policy" "$inherited"
+contract_quadlet_refresh
+if contract_quadlet_reject_broader_values "$definition" Service Restart 2> "$fixture/error"; then
+    die "Reload lost the new broader origin."
+fi
+grep -Fq "$inherited" "$fixture/error"
+mv -- "$inherited" "$restart_policy"
+contract_quadlet_refresh
+contract_quadlet_reject_broader_values "$definition" Service Restart
 
 reload_edit=clear_entrypoint
 systemctl --user daemon-reload
@@ -350,6 +377,59 @@ grep -Fxq "Could not search Quadlet drop-ins at $invalid." "$fixture/error"
     contract_quadlet_resolve "$definition" 2> "$fixture/error"
     [[ ! -s $fixture/error ]] || die 'Definition path fallback emitted diagnostics.'
 )
+
+
+scoped=$config/sample-blue.container
+prefix=$config/sample-.container.d/01-prefix.conf
+exact=$scoped.d/02-exact.conf
+global=$config/container.d/03-global.conf
+dropin "$scoped" <<'UNIT'
+[Container]
+EnvironmentFile=base
+UNIT
+dropin "$prefix" <<'UNIT'
+[Container]
+EnvironmentFile=prefix
+PublishPort=8080:80
+[Service]
+Restart=no
+UNIT
+dropin "$exact" <<'UNIT'
+[Container]
+EnvironmentFile=
+EnvironmentFile="one \
+    two"
+EnvironmentFile=three
+[Service]
+Restart=always
+UNIT
+dropin "$global" <<'UNIT'
+[Container]
+EnvironmentFile=global
+UNIT
+contract_quadlet_values "$scoped" Container EnvironmentFile values base
+[[ ${values[*]} == base ]] || die 'Base lookup included drop-ins.'
+contract_quadlet_values "$scoped" Container EnvironmentFile values exact
+[[ ${#values[@]} == 2 && ${values[0]} == 'one two' && ${values[1]} == three ]] || die 'Wrong exact assignments.'
+contract_quadlet_values "$scoped" Container EnvironmentFile values broader
+[[ ${values[*]} == global ]] || die 'Wrong surviving broader assignments.'
+contract_quadlet_values "$scoped" Container EnvironmentFile values
+[[ ${values[*]} == 'one two three global' ]] || die 'Wrong combined assignments.'
+
+contract_quadlet_reject_broader_values "$scoped" Service Restart
+if contract_quadlet_reject_broader_values "$scoped" Container PublishPort EnvironmentFile 2> "$fixture/error"; then
+    die 'Accepted inherited ports and env files.'
+fi
+grep -Fq "$prefix" "$fixture/error"
+grep -Fq "$global" "$fixture/error"
+if contract_quadlet_reject_broader_values "$instance" Container InstanceTrace 2> "$fixture/error"; then
+    die 'Accepted inherited template values.'
+fi
+grep -Fq "$config/parcel-web@.container.d/10-template.conf" "$fixture/error"
+grep -Fq "$runtime/parcel-@.container.d/20-prefix.conf" "$fixture/error"
+printf '[Container]\nEnvironmentFile=\nPublishPort=\n' > "$scoped.d/90-clear.conf"
+contract_quadlet_resolve "$scoped"
+contract_quadlet_reject_broader_values "$scoped" Container PublishPort EnvironmentFile
 
 grep -Fxq quadlet-settings.sh "$contract/files"
 printf 'Effective Quadlet settings tests passed.\n'
