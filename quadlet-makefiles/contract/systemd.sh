@@ -175,3 +175,112 @@ contract_systemd() {
         *) printf 'Unknown systemd operation: %s.\n' "$action" >&2; return 1 ;;
     esac
 }
+
+# Resolve user unit paths locally, including generators, without querying the
+# manager. Offline fixtures substitute a user directory and staged system tree.
+contract_systemd_dropins() {
+    local unit=$1 type=${1##*.} stem=${1%.*} system=${CONTRACT_SYSTEMD_SYSTEM_ROOT:-}
+    local root scope dir file name
+    local -a roots=() scopes=("$unit.d") dirs=()
+    local -A selected=()
+    local -n _systemd_result=$2
+    _systemd_result=()
+
+    if [[ -n $system ]]; then
+        roots=("${CONTRACT_SYSTEMD_USER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
+            "$system"/{etc/xdg,etc,run,usr/local/share,usr/share,usr/local/lib,usr/lib}/systemd/user)
+    else
+        local lookup
+        lookup=$(systemd-analyze --user unit-paths) || return
+        while IFS= read -r root; do
+            if [[ -n ${CONTRACT_SYSTEMD_USER_CONFIG_DIR:-} && $root == "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" ]]; then
+                root=$CONTRACT_SYSTEMD_USER_CONFIG_DIR
+            fi
+            roots+=("$root")
+        done <<< "$lookup"
+    fi
+
+    while [[ $stem == *-* ]]; do
+        stem=${stem%-*}
+        scopes+=("$stem-.$type.d")
+    done
+    # Specificity breaks ties within each root. Type-wide defaults come last.
+    for root in "${roots[@]}"; do
+        for scope in "${scopes[@]}"; do dirs+=("$root/$scope"); done
+    done
+    for root in "${roots[@]}"; do dirs+=("$root/$type.d"); done
+
+    for dir in "${dirs[@]}"; do
+        [[ -d $dir ]] || continue
+        if [[ ! -r $dir || ! -x $dir ]]; then
+            printf 'Cannot search systemd drop-ins at %s.\n' "$dir" >&2
+            return 1
+        fi
+        while IFS= read -r -d '' file; do
+            name=${file##*/}
+            [[ ${selected[$name]+seen} ]] || selected[$name]=$file
+        done < <(find -L "$dir" -maxdepth 1 ! -name '.*' -name '*.conf' \( -type f -o -samefile /dev/null \) -print0)
+    done
+    (( ${#selected[@]} )) || return 0
+    while IFS= read -r -d '' name; do
+        # A mask shadows lower-priority files without providing directives.
+        [[ ${selected[$name]} -ef /dev/null ]] && continue
+        _systemd_result+=("${selected[$name]}")
+    done < <(printf '%s\0' "${!selected[@]}" | LC_ALL=C sort -z)
+}
+
+contract_systemd_reject_prefix_values() {
+    local unit=$1 section=$2
+    local -a dropins=()
+    shift 2
+    contract_systemd_dropins "$unit" dropins || return
+    (( ${#dropins[@]} )) || return 0
+    awk -v section="$section" -v keys="$*" '
+        BEGIN {
+            n = split(keys, list)
+            for (i = 1; i <= n; i++) wanted[list[i]] = 1
+        }
+        FNR == 1 { active = 0; pending = "" }
+        /^[[:space:]]*[#;]/ { next }
+        {
+            line = pending $0
+            if (sub(/\\$/, " ", line)) { pending = line; next }
+            pending = ""
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            if (line ~ /^\[/) { active = (line == "[" section "]"); next }
+            if (!active || !index(line, "=")) next
+            key = line
+            sub(/[[:space:]]*=.*/, "", key)
+            if (n && !(key in wanted)) next
+            # Only an empty assignment clears earlier list entries.
+            if (line ~ /^[^=]*=$/) {
+                origins[key] = ""
+            } else if (FILENAME ~ /-\.([^./]+)\.d\/[^/]+$/) {
+                origins[key] = origins[key] FILENAME "\n"
+            }
+        }
+        END {
+            for (key in origins) if (origins[key]) {
+                printf "Inherited [%s] %s from prefix drop-ins\n%s", section, key, origins[key]
+                failed = 1
+            }
+            exit failed
+        }
+    ' "${dropins[@]}" >&2
+}
+
+contract_systemd_check_pending_jobs() {
+    local jobs line unit member blocked=0
+    jobs=$(systemctl --user list-jobs --no-legend --no-pager) || return
+    while IFS= read -r line; do
+        read -r _ unit _ <<< "$line"
+        for member in "$@"; do
+            if [[ $unit == "$member" ]]; then
+                printf '%s\n' "$line" >&2
+                blocked=1
+                break
+            fi
+        done
+    done <<< "$jobs"
+    return "$blocked"
+}
