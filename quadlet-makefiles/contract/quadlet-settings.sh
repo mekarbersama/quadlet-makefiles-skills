@@ -299,22 +299,24 @@ contract_quadlet_reject_values() {
 }
 
 contract_quadlet_reject_broader_values() {
-    local definition=$1 section=$2 key records line path status=0
+    local definition=$1 section=$2 key records name scope path status=0
+    local -A wanted=()
     shift 2
     if [[ ! ${_contract_quadlet_settings[$definition]+loaded} ]]; then
         contract_quadlet_resolve "$definition" || return
     fi
     records=$(_contract_quadlet_effective <<< "${_contract_quadlet_settings[$definition]}") || return
-    while IFS= read -r line; do
-        for key; do
-            [[ $line == "[$section]$key"$'\tbroader\t'* ]] || continue
-            path=${line#*$'\tbroader\t'}
-            path=${path%%$'\t'*}
-            path=${path//%0A/$'\n'}
-            path=${path//%09/$'\t'}
-            printf 'Unsupported inherited %s in %s.\n' "$key" "${path//%25/%}" >&2
-            status=1
-        done
+    for key; do
+        [[ -n $key ]] && wanted[$key]=1
+    done
+    while IFS=$'\t' read -r name scope path _; do
+        [[ $scope == broader && $name == "[$section]"* ]] || continue
+        key=${name#"[$section]"}
+        if (( $# )) && [[ ! ${wanted[$key]+selected} ]]; then continue; fi
+        path=${path//%0A/$'\n'}
+        path=${path//%09/$'\t'}
+        printf 'Unsupported inherited %s in %s.\n' "$key" "${path//%25/%}" >&2
+        status=1
     done <<< "$records"
     return "$status"
 }

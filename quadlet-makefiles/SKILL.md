@@ -289,16 +289,18 @@ Reject `ServiceName=`. Allow `ContainerName=`, `NetworkName=`, `VolumeName=` and
 `PodName=` only when absent or exactly the expected instance-scoped resource name.
 
 For named instances, validate both layers and report offending file paths.
+Both rejection helpers match keys literally. Omit the keys to reject all
+surviving inherited directives in the section, as required for `[Install]`.
 
 - Query `contract_quadlet_values <definition> <section> <key> <array> [scope]`
   with `exact` for exact drop-ins or `broader` for inherited values. Use
-  `contract_quadlet_reject_broader_values <definition> <section> <key>...`
+  `contract_quadlet_reject_broader_values <definition> <section> [<key>...]`
   to reject surviving `EnvironmentFile=`, `PublishPort=` and all `[Install]`
   directives from truncated `<prefix>-.<ext>.d/`, template or type-wide
   `<ext>.d/` drop-ins. Exact overrides or empty resets must remove inherited
   values completely. A second port mapping alone leaves the first active.
 - For native units and generated services use
-  `contract_systemd_reject_prefix_values <unit> <section> <key>...` to reject
+  `contract_systemd_reject_prefix_values <unit> <section> [<key>...]` to reject
   `EnvironmentFile=`, `ExecStart=`, `ExecStartPre=` and all `[Install]` directives
   supplied by truncated native `<prefix>-.<type>.d/` drop-ins. This restriction
   leaves exact and type-wide native drop-ins and benign shared settings available.

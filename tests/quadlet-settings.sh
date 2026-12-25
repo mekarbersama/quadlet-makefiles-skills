@@ -393,6 +393,8 @@ EnvironmentFile=prefix
 PublishPort=8080:80
 [Service]
 Restart=no
+[Install]
+WantedBy=default.target
 UNIT
 dropin "$exact" <<'UNIT'
 [Container]
@@ -406,6 +408,8 @@ UNIT
 dropin "$global" <<'UNIT'
 [Container]
 EnvironmentFile=global
+[Install]
+Alias=shared.service
 UNIT
 contract_quadlet_values "$scoped" Container EnvironmentFile values base
 [[ ${values[*]} == base ]] || die 'Base lookup included drop-ins.'
@@ -416,7 +420,22 @@ contract_quadlet_values "$scoped" Container EnvironmentFile values broader
 contract_quadlet_values "$scoped" Container EnvironmentFile values
 [[ ${values[*]} == 'one two three global' ]] || die 'Wrong combined assignments.'
 
-contract_quadlet_reject_broader_values "$scoped" Service Restart
+contract_quadlet_reject_broader_values "$scoped" Install 'Wanted*' 'Alia?' '[AW]*'
+if contract_quadlet_reject_broader_values "$scoped" Install 2> "$fixture/error"; then
+    die 'Accepted inherited Install directives.'
+fi
+grep -Fq "WantedBy in $prefix" "$fixture/error"
+grep -Fq "Alias in $global" "$fixture/error"
+dropin "$scoped.d/80-install.conf" <<'UNIT'
+[Install]
+WantedBy=
+Alias=
+WantedBy=default.target
+UNIT
+contract_quadlet_resolve "$scoped"
+contract_quadlet_reject_broader_values "$scoped" Install
+
+contract_quadlet_reject_broader_values "$scoped" Service
 if contract_quadlet_reject_broader_values "$scoped" Container PublishPort EnvironmentFile 2> "$fixture/error"; then
     die 'Accepted inherited ports and env files.'
 fi
