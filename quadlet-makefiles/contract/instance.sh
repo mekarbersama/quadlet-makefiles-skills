@@ -10,7 +10,7 @@ contract_instance_resolve() {
     fi
 
     local LC_ALL=C
-    if [[ ! $name =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+    if ! [ "$name" = "${name,,}" ] || [[ ! $name =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
         printf 'AS must contain lowercase letters or digits separated by single hyphens (got %q)\n' "$name" >&2
         return 1
     fi

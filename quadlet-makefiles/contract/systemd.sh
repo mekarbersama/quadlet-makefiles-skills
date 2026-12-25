@@ -220,6 +220,7 @@ contract_systemd_dropins() {
             name=${file##*/}
             [[ ${selected[$name]+seen} ]] || selected[$name]=$file
         done < <(find -L "$dir" -maxdepth 1 ! -name '.*' -name '*.conf' \( -type f -o -samefile /dev/null \) -print0)
+        wait "$!" || return
     done
     (( ${#selected[@]} )) || return 0
     while IFS= read -r -d '' name; do
@@ -227,6 +228,7 @@ contract_systemd_dropins() {
         [[ ${selected[$name]} -ef /dev/null ]] && continue
         _systemd_result+=("${selected[$name]}")
     done < <(printf '%s\0' "${!selected[@]}" | LC_ALL=C sort -z)
+    wait "$!" || return
 }
 
 contract_systemd_reject_prefix_values() {
@@ -273,7 +275,7 @@ contract_systemd_check_pending_jobs() {
     local jobs line unit member blocked=0
     jobs=$(systemctl --user list-jobs --no-legend --no-pager) || return
     while IFS= read -r line; do
-        read -r _ unit _ <<< "$line"
+        IFS=$' \t' read -r _ unit _ <<< "$line"
         for member in "$@"; do
             if [[ $unit == "$member" ]]; then
                 printf '%s\n' "$line" >&2

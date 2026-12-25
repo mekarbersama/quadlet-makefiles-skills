@@ -278,7 +278,9 @@ contract_stored_image_id() {
     printf '%s\n' "$stored"
 }
 contract_boot_state() {
-    if [[ -L $fixture_host/units/default.target.wants/parcel${1:+-$1}.target ]]; then
+    local entry=$contract_entry
+    if [[ -n $1 ]]; then entry=$contract_as_entry; fi
+    if [[ -L $fixture_host/units/default.target.wants/$entry ]]; then
         echo enabled
     else
         echo disabled

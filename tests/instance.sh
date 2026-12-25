@@ -40,6 +40,12 @@ invalid() {
 for bad in '' Bad a_b a.b 'a b' ' a' -a a- a--b '$(shell true)' é; do
     invalid "$bad"
 done
+(
+    shopt -s nocasematch
+    invalid Staging
+    resolve staging
+    shopt -q nocasematch
+)
 invalid default
 grep -qi omit "$diagnostic"
 

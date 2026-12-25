@@ -16,8 +16,8 @@ repository, and link its README to the deployment repository.
 Derive the remote, release branch, deployment members, runtime environment, ports,
 storage, application commands and readiness response from the application. Document them
 in the operator README. The Linux deployment user needs GNU Make, Git and its transport
-helpers, Bash, GNU coreutils, `awk`, `grep`, `sed`, `cmp`, `flock`, local rootless
-Podman 5+ with Quadlet, and a running systemd user manager with `systemctl` and
+helpers, Bash, GNU coreutils, GNU findutils, `awk`, `grep`, `sed`, `cmp`, `flock`, local rootless
+Podman 5+ with Quadlet, and a running systemd user manager with `systemctl`, `systemd-analyze` and
 `journalctl`. Include the application's probe client if needed. Run stack-specific
 executables in containers.
 
@@ -374,11 +374,16 @@ The parser supports single and double quotes and backslash escapes, passes shell
 Make expansions, substitutions, metacharacters and globs literally, and rejects unclosed
 quotes and trailing backslashes.
 
-Hold only the instance lock. Before first start, ensure `<instance>-network.service`
+Hold only the instance lock and support offline use after `repo-clean`. Before
+launch, verify the selected instance's registration ownership, check for an
+unresolved registration journal, validate effective Quadlet settings and runtime
+env file permissions, and match the local image ID to the registered image ID.
+Refuse launch if any check fails or recovery is pending. Before first start, ensure `<instance>-network.service`
 is running idempotently. Strip `PublishPort=` mappings. Run the command in a
 temporary container named `<instance>-<role>-<pid>-<nonce>` using the
 verified registered image and the registration's runtime configuration. Support
-running and stopped registrations. Pass a TTY only when both stdin and stdout are
+running and stopped registrations. Remove the temporary container on success,
+failure or interruption. Pass a TTY only when both stdin and stdout are
 terminals. Preserve the framework's production confirmation prompts for migrations
 and check schema compatibility before migrating a live release. Operators can use the
 same dispatcher for routes and other admin commands.

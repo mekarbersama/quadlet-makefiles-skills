@@ -30,7 +30,7 @@ systemctl() {
     shift
     case "$1" in
         list-jobs)
-            [[ "$*" == "list-jobs --no-legend --no-pager" ]] || return 64
+            [[ "$#" == 3 && $1 == list-jobs && $2 == --no-legend && $3 == --no-pager ]] || return 64
             cat "$fixture/jobs"
             return "${jobs_status:-0}"
             ;;
@@ -244,12 +244,24 @@ fi
 grep -F "$user/$shared/20.conf" "$fixture/error"
 printf 'EnvironmentFile= \nEnvironmentFile=/exact.env\n' >> "$user/$exact/40.conf"
 contract_systemd_reject_prefix_values parcel-stage-web.service Service EnvironmentFile ExecStart
+(
+    sort() { return 1; }
+    if contract_systemd_reject_prefix_values parcel-stage-web.service Service ExecStart; then
+        die "Ignored failed drop-in sort"
+    fi
+)
+(
+    find() { return 1; }
+    if contract_systemd_reject_prefix_values parcel-stage-web.service Service ExecStart; then
+        die "Ignored failed drop-in search"
+    fi
+)
 
 printf '%s\n' '  4 parcel.target start waiting' '5 parcel-stage-canary.service stop running' > "$fixture/jobs"
 members=(parcel-stage.target parcel-stage.service)
 contract_systemd_check_pending_jobs "${members[@]}"
 printf '%s\n' '  6 parcel-stage.service start waiting' '7 parcel-stage.target stop running' >> "$fixture/jobs"
-if contract_systemd_check_pending_jobs "${members[@]}" 2>"$fixture/error"; then die 'Missed member jobs'; fi
+if IFS=$'\n\t' contract_systemd_check_pending_jobs "${members[@]}" 2>"$fixture/error"; then die 'Missed member jobs'; fi
 grep -F '6 parcel-stage.service start waiting' "$fixture/error"
 grep -F '7 parcel-stage.target stop running' "$fixture/error"
 if grep -Eq 'canary|parcel\.target' "$fixture/error"; then die 'Reported sibling jobs'; fi

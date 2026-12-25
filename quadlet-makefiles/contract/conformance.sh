@@ -35,8 +35,9 @@
 # The observation functions must leave the fixture state unchanged.
 contract_conformance() (
     local contract_as_name=${contract_as_name:-staging} instance_name=
-    local index action unit name headings active stopped output=$contract_fixture/contract-output
-    local -a units=("$contract_entry" "${contract_members[@]}") journal_args=()
+    local index action name headings active stopped output=$contract_fixture/contract-output
+    local -a units=("$contract_entry" "${contract_members[@]}")
+    local -a active_definitions=("${contract_definitions[@]}")
 
     cp -- "$contract_host_log" "$contract_fixture/contract-host-before" || exit
     contract_snapshot > "$contract_fixture/contract-before" || exit
@@ -101,11 +102,7 @@ contract_conformance() (
     active=$(contract_runtime_state "$instance_name") || exit
     [[ $active != "$stopped" ]] || _contract_case_failure 'Start did not change the stopped runtime state.'
     _contract_check_boot_policy disable disabled
-    _contract_check_host_call restart systemctl --user restart "$contract_entry"
-    _contract_check_host_call status systemctl --user status "$contract_entry"
-    for unit in "${units[@]}"; do journal_args+=(--unit "$unit"); done
-    _contract_check_host_call logs journalctl --user --no-pager -n 100 --follow "${journal_args[@]}"
-    _contract_check_host_call reset-failed systemctl --user reset-failed "${units[@]}"
+    _contract_check_service_actions
     _contract_check_live_registration 4
     _contract_check_host_call stop systemctl --user stop "$contract_entry"
     _contract_check_unsafe_options
@@ -184,7 +181,7 @@ _contract_check_sibling() {
 }
 
 _contract_check_named() {
-    local default_boot default_runtime latest=6 active stopped unit path
+    local default_boot default_runtime latest=6 active stopped path
     default_boot=$(contract_boot_state '') || exit
     default_runtime=$(contract_runtime_state '') || exit
     [[ $default_runtime == "$1" ]] || _contract_case_failure 'Default instance is not running.'
@@ -194,10 +191,10 @@ _contract_check_named() {
     _contract_shared_images "$latest" > "$contract_fixture/contract-images" || exit
 
     # Bind the same lifecycle assertions to the named fixture for this scope.
-    local instance_name=$contract_as_name contract_entry=$contract_as_entry
-    local -a contract_definitions=("${contract_as_definitions[@]}")
-    local -a units=("$contract_entry" "${contract_as_members[@]}") journal_args=()
-    (( ${#contract_definitions[@]} == ${#contract_image_names[@]} )) ||
+    local instance_name=$contract_as_name
+    local -a active_definitions=("${contract_as_definitions[@]}")
+    local -a units=("$contract_as_entry" "${contract_as_members[@]}")
+    (( ${#active_definitions[@]} == ${#contract_image_names[@]} )) ||
         _contract_case_failure 'Expected contract_as_definitions parallel to contract_image_names.'
     _contract_with_offline_remote _contract_make_instance install "COMMIT=$contract_sha" GENERATION=0 ||
         _contract_case_failure "Offline exact install AS=$instance_name failed."
@@ -213,26 +210,22 @@ _contract_check_named() {
     _contract_check_boot_policy enable enabled
     _contract_check_boot_policy disable disabled
     stopped=$(contract_runtime_state "$instance_name") || exit
-    _contract_check_host_call start systemctl --user start "$contract_entry"
+    _contract_check_host_call start systemctl --user start "${units[0]}"
     active=$(contract_runtime_state "$instance_name") || exit
     [[ $active != "$stopped" ]] || _contract_case_failure "Start AS=$instance_name did not change runtime state."
-    _contract_check_host_call restart systemctl --user restart "$contract_entry"
-    _contract_check_host_call status systemctl --user status "$contract_entry"
-    for unit in "${units[@]}"; do journal_args+=(--unit "$unit"); done
-    _contract_check_host_call logs journalctl --user --no-pager -n 100 --follow "${journal_args[@]}"
-    _contract_check_host_call reset-failed systemctl --user reset-failed "${units[@]}"
+    _contract_check_service_actions
     _contract_check_live_registration 8
     _contract_expect_restart "$active" install "COMMIT=$contract_sha" GENERATION=0 UNSAFE=1 RESTART=1
     _contract_expect_installed_generation 0
     _contract_expect_restart "$active" rebuild UNSAFE=1 RESTART=1
     _contract_expect_installed_generation 9
-    _contract_check_host_call stop systemctl --user stop "$contract_entry"
+    _contract_check_host_call stop systemctl --user stop "${units[0]}"
     [[ $(contract_runtime_state "$instance_name") == "$stopped" ]] ||
         _contract_case_failure "Stop AS=$instance_name did not restore stopped runtime state."
     _contract_make_instance rebuild || _contract_case_failure "Rebuild AS=$instance_name failed."
     _contract_expect_installed_generation 10
     _contract_make_instance uninstall || _contract_case_failure "Uninstall AS=$instance_name failed."
-    for path in "${contract_definitions[@]}"; do
+    for path in "${active_definitions[@]}"; do
         [[ ! -e $path && ! -L $path ]] || _contract_case_failure "Uninstall AS=$instance_name left $path."
     done
 }
@@ -314,6 +307,16 @@ _contract_check_rebuild() {
         _contract_case_failure 'Rebuild did not update every pinned image ID.'
 }
 
+_contract_check_service_actions() {
+    local unit
+    local -a journal_args=()
+    _contract_check_host_call restart systemctl --user restart "${units[0]}"
+    _contract_check_host_call status systemctl --user status "${units[0]}"
+    for unit in "${units[@]}"; do journal_args+=(--unit "$unit"); done
+    _contract_check_host_call logs journalctl --user --no-pager -n 100 --follow "${journal_args[@]}"
+    _contract_check_host_call reset-failed systemctl --user reset-failed "${units[@]}"
+}
+
 _contract_check_live_registration() {
     local before runtime generation action
     local -a args
@@ -375,7 +378,7 @@ _contract_expect_restart() {
     shift
     before=$(wc -l < "$contract_host_log") || exit
     _contract_make_instance "$@" || _contract_case_failure "Make failed with RESTART=1: $*."
-    printf -v expected 'systemctl --user restart %q' "$contract_entry"
+    printf -v expected 'systemctl --user restart %q' "${units[0]}"
     [[ $(_contract_runtime_calls "$before") == "$expected" ]] ||
         _contract_case_failure "Expected one restart of the entry unit: $*."
     mapfile -t registration_calls < <(tail -n "+$((before + 1))" "$contract_host_log" |
@@ -411,7 +414,7 @@ _contract_registered_ids() {
         checked[$name]=1
         image=$name:$tag
         id=$(awk -v pin="Image=$image" '$1 == "#" && $2 == pin && NF == 3 {print $3}' \
-            "${contract_definitions[@]}") || exit
+            "${active_definitions[@]}") || exit
         [[ $id =~ ^[0-9a-f]{64}$ ]] ||
             _contract_case_failure "Expected one pinned image ID for $image."
         stored_id=$(contract_stored_image_id "$image") ||
@@ -509,12 +512,12 @@ _contract_expect_original_registration() {
 _contract_expect_installed_generation() {
     local generation=$1 index image tag=$contract_sha
     if ((generation > 0)); then tag+=-$generation; fi
-    for index in "${!contract_definitions[@]}"; do
-        [[ -f ${contract_definitions[index]} ]] ||
-            _contract_case_failure "Missing installed definition at ${contract_definitions[index]}."
+    for index in "${!active_definitions[@]}"; do
+        [[ -f ${active_definitions[index]} ]] ||
+            _contract_case_failure "Missing installed definition at ${active_definitions[index]}."
         [[ -n ${contract_image_names[index]} ]] || continue
         image=${contract_image_names[index]}:$tag
-        grep -Fxq -- "Image=$image" "${contract_definitions[index]}" ||
+        grep -Fxq -- "Image=$image" "${active_definitions[index]}" ||
             _contract_case_failure "Expected registration from $image."
     done
     if [[ -n $instance_name ]]; then
